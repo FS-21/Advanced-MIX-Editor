@@ -1,0 +1,866 @@
+/* ==========================================================================
+   NATIVE MULTI-MONITOR PICTURE-IN-PICTURE INSPECTOR WINDOWS
+   FS-21 dark theme layout for native OS floating inspector host windows,
+   status-bar tray pills, docked placeholder card, and preferences table.
+   ========================================================================== */
+
+/* Inspector header action group & detach button */
+.inspector-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.inspector-pip-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-muted);
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.inspector-pip-btn[hidden] {
+    display: none;
+}
+
+.inspector-pip-btn svg {
+    width: 14px;
+    height: 14px;
+    display: block;
+}
+
+.inspector-pip-btn:hover {
+    color: var(--accent);
+    background-color: rgba(0, 255, 170, 0.1);
+    border-color: rgba(0, 255, 170, 0.35);
+}
+
+.inspector-pip-btn.active {
+    color: var(--accent);
+    background-color: rgba(0, 255, 170, 0.16);
+    border-color: rgba(0, 255, 170, 0.55);
+}
+
+/* Native OS floating PiP host window shell (body.ame-pip-host) */
+body.ame-pip-host {
+    margin: 0;
+    padding: 0;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--bg-dark);
+    color: var(--text-main);
+}
+
+body.ame-pip-host #app,
+body.ame-pip-host #splashScreen {
+    display: none !important;
+}
+
+body.ame-pip-host .notification-bar {
+    max-width: calc(100vw - 20px);
+}
+
+.pip-host {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-dark);
+    overflow: hidden;
+    outline: none;
+}
+
+/* Compact 30px FS-21 PiP host utility bar */
+.pip-host-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0 6px 0 9px;
+    background: var(--bg-header);
+    border-bottom: 1px solid rgba(0, 255, 170, 0.36);
+    user-select: none;
+    -webkit-user-select: none;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.pip-host-icon {
+    width: 15px;
+    height: 15px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    flex-shrink: 0;
+}
+
+.pip-host-icon svg {
+    width: 14px;
+    height: 14px;
+    display: block;
+}
+
+.pip-host-title-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow: hidden;
+    line-height: 1;
+}
+
+.pip-host-name {
+    font-family: var(--font-ui);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #f7fafc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 58%;
+    flex-shrink: 0;
+}
+
+.pip-host-dirty {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    font-size: 9.5px;
+    line-height: 1;
+    flex-shrink: 0;
+    text-shadow: 0 0 6px rgba(0, 255, 170, 0.7);
+}
+
+.pip-host-dirty[hidden] {
+    display: none;
+}
+
+.pip-host-sep {
+    color: rgba(160, 174, 192, 0.55);
+    font-size: 11px;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.pip-host-sep[hidden] {
+    display: none;
+}
+
+.pip-host-path {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    direction: ltr;
+    unicode-bidi: isolate;
+}
+
+.pip-host-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.pip-host-btn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    line-height: 1;
+    transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.pip-host-btn svg {
+    width: 13px;
+    height: 13px;
+    display: block;
+}
+
+.pip-host-btn:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(160, 174, 192, 0.35);
+}
+
+.pip-host-btn.is-pin.is-active {
+    color: var(--accent);
+    background: rgba(0, 255, 170, 0.18);
+    border-color: rgba(0, 255, 170, 0.62);
+}
+
+.pip-host-btn.is-pin:hover,
+.pip-host-btn.is-locate:hover,
+.pip-host-btn.is-dock:hover {
+    color: var(--accent);
+    background: rgba(0, 255, 170, 0.14);
+    border-color: rgba(0, 255, 170, 0.48);
+}
+
+.pip-host-error {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+/* Full-viewport embedded viewer body (.pip-host-body & shared .pip-win-body) */
+.pip-host-body,
+.pip-win-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 8px;
+    background: var(--bg-dark);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: #3a4659 #0b0e17;
+}
+
+.pip-host-body > .video-player,
+.pip-host-body > .vxl-viewer,
+.pip-host-body > .hva-viewer,
+.pip-host-body > .vpl-viewer,
+.pip-host-body > .shp-viewer,
+.pip-host-body > .tmpv-viewer,
+.pip-host-body > .tmpv-root,
+.pip-host-body > .mapv-viewer,
+.pip-host-body > .mapv-root,
+.pip-host-body > .csf-viewer,
+.pip-host-body > .media-viewer,
+.pip-host-body > .text-viewer,
+.pip-host-body > .hex-viewer,
+.pip-host-body > .mix-viewer,
+.pip-host-body > .audio-player,
+.pip-win-body > .video-player,
+.pip-win-body > .vxl-viewer,
+.pip-win-body > .hva-viewer,
+.pip-win-body > .vpl-viewer,
+.pip-win-body > .shp-viewer,
+.pip-win-body > .csf-viewer,
+.pip-win-body > .media-viewer,
+.pip-win-body > .text-viewer,
+.pip-win-body > .hex-viewer,
+.pip-win-body > .mix-viewer,
+.pip-win-body > .audio-player {
+    flex: 1 0 auto;
+    min-height: 0;
+    width: 100%;
+}
+
+.pip-host-body > .csf-viewer,
+.pip-host-body > .text-viewer,
+.pip-host-body > .hex-viewer,
+.pip-host-body > .mix-viewer,
+.pip-host-body > .media-viewer,
+.pip-host-body > .shp-viewer,
+.pip-host-body > .video-player,
+.pip-win-body > .media-viewer,
+.pip-win-body > .shp-viewer,
+.pip-win-body > .video-player {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+}
+
+@media (min-width: 840px) {
+    .pip-host-body > .shp-viewer,
+    .pip-win-body > .shp-viewer {
+        overflow: hidden;
+    }
+
+    .pip-host-body .shp-viewer-main,
+    .pip-win-body .shp-viewer-main {
+        height: 100%;
+        min-height: 0;
+    }
+}
+
+.pip-host-body .video-stage-wrap,
+.pip-host-body .video-stage,
+.pip-host-body .media-stage,
+.pip-host-body .media-preview-stage,
+.pip-host-body .image-stage,
+.pip-host-body .shp-viewer-stage,
+.pip-host-body .mapv-stage,
+.pip-host-body .tmpv-stage,
+.pip-win-body .video-stage-wrap,
+.pip-win-body .video-stage,
+.pip-win-body .media-stage,
+.pip-win-body .media-preview-stage,
+.pip-win-body .image-stage,
+.pip-win-body .shp-viewer-stage,
+.pip-win-body .mapv-stage,
+.pip-win-body .tmpv-stage {
+    flex: 1 1 240px;
+    height: auto;
+    max-height: none;
+    min-height: 160px;
+    resize: none;
+}
+
+.pip-host-body .vxl-stage,
+.pip-host-body .vxl-viewer-stage,
+.pip-host-body .vxl-ws-stage,
+.pip-host-body .hva-preview-stage,
+.pip-host-body .hva-ws-stage,
+.pip-win-body .vxl-stage,
+.pip-win-body .vxl-viewer-stage,
+.pip-win-body .vxl-ws-stage,
+.pip-win-body .hva-preview-stage,
+.pip-win-body .hva-ws-stage {
+    flex: 1 1 280px;
+    height: auto;
+    min-height: 200px;
+    max-height: none;
+    resize: none;
+}
+
+.pip-host-body .csf-table-wrap,
+.pip-host-body .text-viewer-wrap,
+.pip-host-body .text-viewer-pre,
+.pip-host-body .text-viewer-code,
+.pip-host-body .hex-viewer-wrap,
+.pip-host-body .hex-viewer-pre,
+.pip-host-body .hexed-grid-wrap,
+.pip-host-body .mix-viewer-table-wrap,
+.pip-win-body .csf-table-wrap,
+.pip-win-body .text-viewer-wrap,
+.pip-win-body .hex-viewer-wrap,
+.pip-win-body .mix-viewer-table-wrap {
+    flex: 1 1 200px;
+    min-height: 140px;
+    max-height: none;
+}
+
+.pip-host-body .shp-pal-grid,
+.pip-win-body .shp-pal-grid {
+    height: clamp(220px, 36vh, 420px);
+}
+
+/* Docked inspector placeholder card when item is active in floating PiP */
+.pip-dock-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    padding: 18px 14px;
+    background: #141925;
+    border: 1px dashed rgba(0, 255, 170, 0.5);
+    border-radius: 6px;
+    color: var(--text-main);
+}
+
+.pip-dock-card-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: rgba(0, 255, 170, 0.12);
+    border: 1px solid rgba(0, 255, 170, 0.4);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pip-dock-card-icon svg {
+    width: 18px;
+    height: 18px;
+}
+
+.pip-dock-card-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #f7fafc;
+}
+
+.pip-dock-card-sub,
+.pip-dock-card-desc {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.4;
+    max-width: 280px;
+    word-break: break-word;
+}
+
+.pip-dock-card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+}
+
+/* Status bar tray for open & minimized native OS PiP windows */
+#pipTray,
+.pip-tray {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 52%;
+    height: 100%;
+    padding: 0 6px;
+    overflow: visible;
+}
+
+#pipTray[hidden],
+.pip-tray[hidden] {
+    display: none;
+}
+
+.pip-tray-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 3px;
+    background: rgba(0, 255, 170, 0.14);
+    border: 1px solid rgba(0, 255, 170, 0.55);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.pip-tray-count svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+}
+
+.pip-tray-count:hover,
+.pip-tray-count.active {
+    background: rgba(0, 255, 170, 0.25);
+    border-color: var(--accent);
+    color: #ffffff;
+}
+
+.pip-tray-pills {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+}
+
+.pip-tray-pills::-webkit-scrollbar {
+    display: none;
+}
+
+.pip-tray-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    max-width: 185px;
+    padding: 0 3px 0 6px;
+    border-radius: 3px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-main);
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.pip-tray-pill:hover {
+    background: #364154;
+    border-color: #718096;
+    color: #ffffff;
+}
+
+.pip-tray-pill.is-pinned {
+    border-color: rgba(0, 255, 170, 0.52);
+    background: rgba(0, 255, 170, 0.1);
+}
+
+.pip-tray-pill.is-focused {
+    border-color: rgba(0, 255, 170, 0.65);
+    background: rgba(0, 255, 170, 0.14);
+    color: #81ffe0;
+}
+
+.pip-tray-pill.is-minimized {
+    border-style: dashed;
+    border-color: rgba(99, 179, 237, 0.55);
+    color: #bee3f8;
+}
+
+.pip-tray-pill-dot {
+    color: var(--accent);
+    font-size: 9px;
+    flex-shrink: 0;
+}
+
+.pip-tray-pin-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    flex-shrink: 0;
+}
+
+.pip-tray-pin-mark svg {
+    width: 10px;
+    height: 10px;
+    display: block;
+}
+
+.pip-tray-pill-label,
+.pip-tray-pill-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.pip-tray-pill-sub {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pip-tray-pill-close {
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.pip-tray-pill-close:hover {
+    background: rgba(255, 68, 68, 0.8);
+    color: #ffffff;
+}
+
+/* Status bar tray quick-actions popover */
+.pip-tray-menu {
+    position: fixed;
+    z-index: 64000;
+    min-width: 210px;
+    max-width: 300px;
+    padding: 4px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.78);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.pip-tray-menu[hidden] {
+    display: none;
+}
+
+.pip-tray-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 9px;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--text-main);
+    font-family: var(--font-ui);
+    font-size: 11.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background-color 0.1s ease, color 0.1s ease;
+}
+
+.pip-tray-menu-item svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    color: var(--text-muted);
+}
+
+.pip-tray-menu-item .pip-tray-pin-mark svg {
+    width: 11px;
+    height: 11px;
+    color: var(--accent);
+}
+
+.pip-tray-menu-item:hover:not(:disabled) {
+    background: rgba(0, 255, 170, 0.14);
+    color: #ffffff;
+}
+
+.pip-tray-menu-item:hover:not(:disabled) svg {
+    color: var(--accent);
+}
+
+.pip-tray-menu-item.is-danger:hover:not(:disabled),
+.pip-tray-menu-item.danger:hover:not(:disabled) {
+    background: rgba(255, 68, 68, 0.22);
+    color: #feb2b2;
+}
+
+.pip-tray-menu-item:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+}
+
+.pip-tray-menu-sep {
+    height: 1px;
+    margin: 3px 4px;
+    background: rgba(74, 85, 104, 0.45);
+}
+
+.pip-tray-menu-heading {
+    padding: 4px 9px 2px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--text-muted);
+}
+
+/* Preferences dialog: per-category floating PiP settings */
+.pref-pip-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #151a25;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+}
+
+.pref-pip-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.pref-pip-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--accent);
+}
+
+.pref-pip-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    align-items: center;
+}
+
+.pref-pip-table-wrap {
+    width: 100%;
+    max-height: 290px;
+    overflow-y: auto;
+    background: #0f131d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+}
+
+.pref-pip-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+    color: var(--text-main);
+}
+
+.pref-pip-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bg-header);
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    text-align: left;
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+
+.pref-pip-table td {
+    padding: 4px 8px;
+    border-bottom: 1px solid rgba(74, 85, 104, 0.24);
+    vertical-align: middle;
+}
+
+.pref-pip-table tbody tr:hover {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.pref-pip-row.is-disabled td:first-child {
+    opacity: 0.65;
+}
+
+.pref-pip-cat-name {
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+.pref-pip-cat-desc {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    margin-left: 5px;
+}
+
+.pref-pip-limit-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pref-pip-input {
+    width: 68px;
+    height: 24px;
+    padding: 0 6px;
+    background: var(--bg-dark);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+}
+
+.pref-pip-input:focus {
+    border-color: var(--accent);
+}
+
+.pref-pip-input:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+}
+
+.pref-pip-unlimited {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.pref-pip-unlimited input[type="checkbox"] {
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+}
+
+.pref-pip-unlimited.is-active {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.pref-pip-note {
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: var(--text-muted);
+    padding: 5px 8px;
+    background: rgba(15, 17, 26, 0.65);
+    border-left: 2px solid rgba(99, 179, 237, 0.65);
+    border-radius: 3px;
+}
+
+.pref-pip-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.pref-pip-reset-btn {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 3px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    font-family: var(--font-ui);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.pref-pip-reset-btn:hover {
+    background: #364154;
+    border-color: #718096;
+    color: #ffffff;
+}

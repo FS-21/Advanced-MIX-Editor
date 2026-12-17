@@ -1,0 +1,137 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: 'windows-latest'
+          - platform: 'ubuntu-22.04'
+          - platform: 'macos-latest'
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.x'
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install Rust stable
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache Rust dependencies
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: src-tauri
+
+    - name: Install Linux dependencies
+      if: matrix.platform == 'ubuntu-22.04'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev rpm
+
+    - name: Assemble desktop frontend assets & validate HTML/JS/i18n/hygiene
+      run: python build.py --no-desktop
+
+    - name: Run Rust unit & integration tests
+      run: cargo test --manifest-path src-tauri/Cargo.toml
+
+    - name: Install Tauri CLI
+      run: cargo install tauri-cli --version "^2.0" --locked
+
+    - name: Build Tauri Desktop App (Windows)
+      if: matrix.platform == 'windows-latest'
+      run: cargo tauri build --no-bundle
+
+    - name: Build Tauri Desktop App (Linux)
+      if: matrix.platform == 'ubuntu-22.04'
+      run: cargo tauri build --bundles appimage,deb,rpm
+
+    - name: Build Tauri Desktop App (macOS)
+      if: matrix.platform == 'macos-latest'
+      run: cargo tauri build --bundles dmg
+
+    - name: Prepare Desktop Assets
+      shell: bash
+      run: |
+        mkdir -p desktop-dist
+        if [ "${{ matrix.platform }}" == "windows-latest" ]; then
+          if [ -f "src-tauri/target/release/Advanced-MIX-Editor.exe" ]; then
+            cp "src-tauri/target/release/Advanced-MIX-Editor.exe" desktop-dist/
+          elif [ -f "src-tauri/target/release/advanced-mix-editor.exe" ]; then
+            cp "src-tauri/target/release/advanced-mix-editor.exe" desktop-dist/Advanced-MIX-Editor.exe
+          else
+            echo "ERROR: Windows release executable not found!"
+            exit 1
+          fi
+        elif [ "${{ matrix.platform }}" == "macos-latest" ]; then
+          find src-tauri/target/release/bundle/dmg -name "*.dmg" -exec cp {} desktop-dist/ \; 2>/dev/null || true
+          if [ -z "$(ls -A desktop-dist 2>/dev/null)" ]; then
+            APP_BUNDLE="$(find src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' | head -n 1)"
+            if [ -n "$APP_BUNDLE" ]; then
+              tar -czf desktop-dist/Advanced-MIX-Editor-macos.app.tar.gz -C "$(dirname "$APP_BUNDLE")" "$(basename "$APP_BUNDLE")"
+            else
+              echo "ERROR: macOS release bundle not found!"
+              exit 1
+            fi
+          fi
+        else
+          find src-tauri/target/release/bundle/appimage -name "*.AppImage" -exec cp {} desktop-dist/ \; 2>/dev/null || true
+          find src-tauri/target/release/bundle/deb -name "*.deb" -exec cp {} desktop-dist/ \; 2>/dev/null || true
+          find src-tauri/target/release/bundle/rpm -name "*.rpm" -exec cp {} desktop-dist/ \; 2>/dev/null || true
+        fi
+        ls -la desktop-dist
+
+    - name: Upload Desktop Artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: desktop-${{ matrix.platform }}
+        path: desktop-dist/*
+
+  release:
+    needs: [ build-desktop ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Download desktop artifacts
+      uses: actions/download-artifact@v4
+      with:
+        merge-multiple: true
+        path: release-assets
+
+    - name: List Release Assets
+      run: ls -la release-assets
+
+    - name: Publish GitHub Release
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+          echo "Existing release or draft found for ${{ github.ref_name }}. Deleting stale release..."
+          gh release delete "${{ github.ref_name }}" -y
+        fi
+        echo "Creating clean release for ${{ github.ref_name }}..."
+        gh release create "${{ github.ref_name }}" release-assets/* --title "Release ${{ github.ref_name }}" --generate-notes

@@ -1,0 +1,49 @@
+# IDEs and Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Build & Frontend Bundle Outputs
+Build/
+dist/
+
+# Tauri & Rust Build Artifacts
+src-tauri/target/
+src-tauri/gen/
+src-tauri/WixTools/
+*.exe
+*.msi
+*.AppImage
+*.deb
+*.rpm
+*.dmg
+
+# Runtime User Configuration & Transient Swap Files
+Advanced-MIX-Editor.ini
+*.ame-tmp*
+*.ame-bak*
+*.ame-write-test*
+
+# OS Files
+Thumbs.db
+.DS_Store
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+
+# Temp / Logs
+.ame_syntax_check.js
+.syntax_check.js
+scratch/
+*.bak
+*.tmp
+*.log

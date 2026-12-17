@@ -1,0 +1,1382 @@
+/* ==========================================================================
+   Advanced MIX Editor (FS-21) — Dual Map Inspector & Map Dialog Styles
+   Dedicated stylesheet for the Preview / INI dual map viewer, interactive
+   pan/zoom stage, render loading overlay, stats bar, enlarged modal view,
+   and Export / Inject [PreviewPack] / VFS Details modal dialogs.
+   ========================================================================== */
+
+@keyframes mapvSpin {
+    0% {
+        transform: rotate(0deg);
+    }
+    100% {
+        transform: rotate(360deg);
+    }
+}
+
+.mapv-viewer,
+.mapv-root {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    background: var(--bg-dark);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 9px;
+    font-family: var(--font-ui);
+    color: var(--text-main);
+    box-sizing: border-box;
+}
+
+.mapv-viewer *,
+.mapv-root * {
+    box-sizing: border-box;
+}
+
+/* Dual Tab Bar (Preview | INI) */
+.mapv-tabs,
+.mapv-tab-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 3px;
+    background: #141925;
+    border: 1px solid rgba(74, 85, 104, 0.5);
+    border-radius: 5px;
+    flex-shrink: 0;
+}
+
+.mapv-tab-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.mapv-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 25px;
+    padding: 0 12px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--text-muted);
+    font-family: var(--font-ui);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.mapv-tab-btn svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
+.mapv-tab-btn:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.mapv-tab-btn.active,
+.mapv-tab-btn.is-active {
+    background: rgba(0, 255, 170, 0.16);
+    border-color: rgba(0, 255, 170, 0.65);
+    color: var(--accent);
+}
+
+.mapv-tab-dirty {
+    color: #ecc94b;
+    font-size: 11px;
+    line-height: 1;
+}
+
+.mapv-tab-dirty[hidden] {
+    display: none !important;
+}
+
+.mapv-tab-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+.mapv-diff-pill,
+.mapv-tab-diff-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: rgba(236, 201, 75, 0.16);
+    border: 1px solid rgba(236, 201, 75, 0.62);
+    color: #faf089;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.mapv-diff-pill svg,
+.mapv-tab-diff-pill svg {
+    width: 11px;
+    height: 11px;
+    flex-shrink: 0;
+}
+
+.mapv-diff-pill:hover,
+.mapv-tab-diff-pill:hover {
+    background: rgba(236, 201, 75, 0.28);
+    border-color: #ecc94b;
+    color: #ffffff;
+}
+
+.mapv-diff-pill[hidden],
+.mapv-tab-diff-pill[hidden] {
+    display: none !important;
+}
+
+.mapv-obj-bar,
+.mapv-obj-row,
+.mapv-obj-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px;
+}
+
+.mapv-obj-bar {
+    padding-top: 4px;
+    border-top: 1px solid rgba(74, 85, 104, 0.34);
+}
+
+.mapv-toggle-btn.is-master {
+    font-weight: 700;
+    border-color: rgba(148, 163, 184, 0.72);
+}
+
+.mapv-toggle-btn.is-master.active,
+.mapv-toggle-btn.is-master.is-active {
+    background: rgba(0, 255, 170, 0.22);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.mapv-stat-objs {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #cbd5e1;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.mapv-stat-objs[hidden] {
+    display: none !important;
+}
+
+.mapv-stat-warn-obj,
+.mapv-stat-missing,
+.mapv-stat-chip.is-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: rgba(236, 201, 75, 0.16);
+    border: 1px solid rgba(236, 201, 75, 0.58);
+    color: #faf089;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.mapv-stat-warn-obj[hidden] {
+    display: none !important;
+}
+
+.mapv-stat-warn-obj:hover,
+.mapv-stat-missing:hover,
+.mapv-stat-chip.is-warn:hover {
+    background: rgba(236, 201, 75, 0.28);
+    border-color: #ecc94b;
+    color: #ffffff;
+}
+
+.mapv-tab-panel,
+.mapv-panel-preview,
+.mapv-panel-ini {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    min-height: 0;
+}
+
+.mapv-tab-panel[hidden],
+.mapv-panel-preview[hidden],
+.mapv-panel-ini[hidden] {
+    display: none !important;
+}
+
+.mapv-ini-host {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    min-height: 260px;
+}
+
+/* Metadata Header & Compact Pills */
+.mapv-header {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.mapv-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.mapv-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #ffffff;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mapv-badges {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 10.5px;
+}
+
+.mapv-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: rgba(45, 55, 72, 0.72);
+    border: 1px solid rgba(74, 85, 104, 0.52);
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.45;
+    white-space: nowrap;
+}
+
+.mapv-badge-engine {
+    background: rgba(0, 255, 170, 0.14);
+    border-color: rgba(0, 255, 170, 0.5);
+    color: var(--accent);
+    font-weight: 700;
+}
+
+.mapv-badge-theater {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.48);
+    color: #7dd3fc;
+    font-weight: 600;
+}
+
+.mapv-badge-size,
+.mapv-badge-spawns,
+.mapv-badge-objects,
+.mapv-badge-preview {
+    color: #cbd5e1;
+}
+
+.mapv-badge-dirty {
+    border-radius: 999px;
+    padding: 1px 8px;
+    background: rgba(236, 201, 75, 0.16);
+    border-color: rgba(236, 201, 75, 0.58);
+    color: #ecc94b;
+    font-weight: 700;
+}
+
+.mapv-badge-dirty[hidden] {
+    display: none !important;
+}
+
+.mapv-badge-vfs {
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.mapv-badge-vfs:hover {
+    border-color: var(--accent);
+    color: #ffffff;
+}
+
+.mapv-badge-vfs.is-ok {
+    background: rgba(0, 255, 170, 0.12);
+    border-color: rgba(0, 255, 170, 0.45);
+    color: var(--accent);
+}
+
+.mapv-badge-vfs.is-warn {
+    background: rgba(236, 201, 75, 0.14);
+    border-color: rgba(236, 201, 75, 0.5);
+    color: #f6e05e;
+}
+
+.mapv-badge-vfs.is-builtin {
+    background: rgba(100, 116, 139, 0.22);
+    border-color: rgba(148, 163, 184, 0.45);
+    color: #cbd5e1;
+}
+
+.mapv-hint-note {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    line-height: 1.35;
+}
+
+/* Non-Isometric / Parse Warning Banners */
+.mapv-notice-banner,
+.mapv-warn-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 5px;
+    background: rgba(236, 201, 75, 0.12);
+    border: 1px solid rgba(236, 201, 75, 0.48);
+    color: #f6e05e;
+    font-size: 11.5px;
+    line-height: 1.4;
+    flex-shrink: 0;
+}
+
+.mapv-notice-banner[hidden],
+.mapv-warn-banner[hidden] {
+    display: none !important;
+}
+
+/* Toolbars, Mode Switcher, VFS Controls & Layer Toggles */
+.mapv-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 7px;
+    background: var(--bg-header);
+    border: 1px solid rgba(74, 85, 104, 0.45);
+    border-radius: 5px;
+    flex-shrink: 0;
+}
+
+.mapv-toolbar-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.mapv-toolbar-group,
+.mapv-mode-group,
+.mapv-toggle-group,
+.mapv-zoom-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px;
+}
+
+.mapv-toolbar-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
+    background: rgba(74, 85, 104, 0.55);
+    flex-shrink: 0;
+}
+
+.mapv-btn,
+.mapv-mode-btn,
+.mapv-toggle-btn,
+.mapv-bg-btn,
+.mapv-vfs-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 24px;
+    min-width: 24px;
+    padding: 0 7px;
+    background: var(--bg-input);
+    border: 1px solid rgba(74, 85, 104, 0.65);
+    border-radius: 4px;
+    color: var(--text-main);
+    font-family: var(--font-ui);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.11s ease, border-color 0.11s ease, color 0.11s ease;
+}
+
+.mapv-btn-icon {
+    padding: 0;
+    width: 24px;
+}
+
+.mapv-btn svg,
+.mapv-mode-btn svg,
+.mapv-toggle-btn svg,
+.mapv-bg-btn svg,
+.mapv-vfs-btn svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+}
+
+.mapv-btn:hover:not(:disabled),
+.mapv-mode-btn:hover:not(:disabled),
+.mapv-toggle-btn:hover:not(:disabled),
+.mapv-bg-btn:hover:not(:disabled),
+.mapv-vfs-btn:hover:not(:disabled) {
+    background: #3a4659;
+    border-color: rgba(148, 163, 184, 0.68);
+    color: #ffffff;
+}
+
+.mapv-btn.active,
+.mapv-btn.is-active,
+.mapv-mode-btn.active,
+.mapv-mode-btn.is-active,
+.mapv-toggle-btn.active,
+.mapv-toggle-btn.is-active {
+    background: rgba(0, 255, 170, 0.16);
+    border-color: rgba(0, 255, 170, 0.68);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.mapv-btn-primary,
+.mapv-btn-accent {
+    background: rgba(0, 255, 170, 0.2);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.mapv-btn-primary:hover:not(:disabled),
+.mapv-btn-accent:hover:not(:disabled) {
+    background: rgba(0, 255, 170, 0.3);
+    color: #ffffff;
+}
+
+.mapv-btn-warn,
+.mapv-vfs-btn.is-warn {
+    background: rgba(236, 201, 75, 0.15);
+    border-color: rgba(236, 201, 75, 0.55);
+    color: #f6e05e;
+}
+
+.mapv-vfs-btn.is-ok {
+    background: rgba(0, 255, 170, 0.12);
+    border-color: rgba(0, 255, 170, 0.45);
+    color: var(--accent);
+}
+
+.mapv-vfs-btn.is-builtin {
+    background: rgba(100, 116, 139, 0.2);
+    border-color: rgba(148, 163, 184, 0.45);
+    color: #cbd5e1;
+}
+
+.mapv-btn:disabled,
+.mapv-mode-btn:disabled,
+.mapv-toggle-btn:disabled,
+.mapv-vfs-btn:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+
+.mapv-select,
+.mapv-profile-select,
+.mapv-engine-select,
+.mapv-res-select,
+.mapv-zoom-select {
+    height: 24px;
+    padding: 0 6px;
+    background: #0d111b;
+    border: 1px solid rgba(74, 85, 104, 0.72);
+    border-radius: 4px;
+    color: var(--text-main);
+    font-family: var(--font-ui);
+    font-size: 11px;
+    outline: none;
+    cursor: pointer;
+}
+
+.mapv-profile-select {
+    flex: 1 1 130px;
+    min-width: 110px;
+    max-width: 240px;
+}
+
+.mapv-select:focus,
+.mapv-profile-select:focus,
+.mapv-engine-select:focus,
+.mapv-res-select:focus,
+.mapv-zoom-select:focus {
+    border-color: var(--accent);
+}
+
+.mapv-select option,
+.mapv-profile-select option,
+.mapv-engine-select option,
+.mapv-res-select option,
+.mapv-zoom-select option {
+    background: #141925;
+    color: var(--text-main);
+}
+
+.mapv-zoom-label {
+    min-width: 38px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-main);
+    font-variant-numeric: tabular-nums;
+}
+
+.mapv-bg-swatch {
+    position: relative;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.38);
+    flex-shrink: 0;
+    overflow: hidden;
+}
+
+.mapv-bg-swatch.is-black {
+    background: #000000;
+}
+
+.mapv-bg-swatch.is-dark {
+    background: #1a202c;
+}
+
+.mapv-bg-swatch.is-checker {
+    background-color: #666666;
+    background-image: conic-gradient(#999999 25%, transparent 0 50%, #999999 0 75%, transparent 0);
+    background-size: 6px 6px;
+}
+
+.mapv-bg-swatch.is-blue {
+    background: #0000ff;
+}
+
+.mapv-bg-swatch.is-magenta {
+    background: #ff00ff;
+}
+
+/* Interactive Pan / Zoom Preview Stage */
+.mapv-stage-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid rgba(74, 85, 104, 0.55);
+    border-radius: 5px;
+    overflow: hidden;
+    background: #000000;
+}
+
+.mapv-stage {
+    position: relative;
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 230px;
+    height: 320px;
+    max-height: none;
+    resize: vertical;
+    overflow: auto;
+    overscroll-behavior: auto;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 8px;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+    scrollbar-width: thin;
+    scrollbar-color: #3a4659 #0b0e17;
+}
+
+.mapv-stage::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+.mapv-stage::-webkit-scrollbar-track {
+    background: #0b0e17;
+}
+
+.mapv-stage::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 4px;
+}
+
+.mapv-stage.is-zoomed {
+    align-items: flex-start;
+    justify-content: flex-start;
+}
+
+.mapv-stage.is-pannable {
+    cursor: grab;
+}
+
+.mapv-stage.is-panning,
+.mapv-stage.is-panning * {
+    cursor: grabbing !important;
+}
+
+.mapv-stage.bg-black,
+.mapv-stage-black {
+    background: #000000;
+}
+
+.mapv-stage.bg-dark,
+.mapv-stage-dark {
+    background: #1a202c;
+}
+
+.mapv-stage.bg-checker,
+.mapv-stage-checker {
+    background-color: #666666;
+    background-image: conic-gradient(#999999 25%, transparent 0 50%, #999999 0 75%, transparent 0);
+    background-size: 16px 16px;
+}
+
+.mapv-stage.bg-blue,
+.mapv-stage-blue {
+    background: #0000ff;
+}
+
+.mapv-stage.bg-blue::after,
+.mapv-stage-blue::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 6px;
+    height: 6px;
+    background: #0000ff;
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    pointer-events: none;
+}
+
+.mapv-stage.bg-magenta,
+.mapv-stage-magenta {
+    background: #ff00ff;
+}
+
+.mapv-canvas {
+    display: block;
+    margin: auto;
+    flex-shrink: 0;
+    image-rendering: auto;
+    pointer-events: none;
+}
+
+.mapv-canvas.is-pixelated {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+}
+
+.mapv-stage-empty {
+    display: flex;
+    margin: auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 24px 16px;
+    color: var(--text-muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+.mapv-stage-empty[hidden] {
+    display: none !important;
+}
+
+/* Render Loading Overlay */
+.mapv-loading-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: rgba(11, 14, 23, 0.72);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    color: var(--text-main);
+    font-size: 11.5px;
+    font-weight: 600;
+    pointer-events: none;
+}
+
+.mapv-loading-overlay[hidden] {
+    display: none !important;
+}
+
+.mapv-spinner {
+    width: 24px;
+    height: 24px;
+    border: 2.5px solid rgba(0, 255, 170, 0.22);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: mapvSpin 0.75s linear infinite;
+}
+
+.mapv-loading-label {
+    color: #e2e8f0;
+    font-family: var(--font-ui);
+    font-size: 11.5px;
+}
+
+/* Render Timing & Stats Footer Bar */
+.mapv-stats-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 5px 10px;
+    padding: 4px 9px;
+    background: #141925;
+    border-top: 1px solid rgba(74, 85, 104, 0.45);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.mapv-stats-left,
+.mapv-stats-right {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.mapv-stat-item {
+    color: var(--text-main);
+    white-space: nowrap;
+}
+
+.mapv-stat-sep {
+    color: rgba(148, 163, 184, 0.35);
+}
+
+.mapv-stat-pal {
+    color: #94a3b8;
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mapv-stat-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px;
+    border-radius: 3px;
+    background: rgba(236, 201, 75, 0.16);
+    border: 1px solid rgba(236, 201, 75, 0.5);
+    color: #f6e05e;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.mapv-stat-warn[hidden] {
+    display: none !important;
+}
+
+.mapv-warnings-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 9px;
+    background: rgba(236, 201, 75, 0.08);
+    border-top: 1px solid rgba(236, 201, 75, 0.28);
+    color: #f6e05e;
+    font-size: 10.5px;
+    line-height: 1.35;
+}
+
+.mapv-warnings-bar[hidden] {
+    display: none !important;
+}
+
+/* Enlarged Full-Window Modal Viewer */
+dialog.mapv-modal-dialog {
+    width: min(96vw, 1440px);
+    height: min(94vh, 920px);
+    max-width: 96vw;
+    max-height: 94vh;
+    padding: 0;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+dialog.mapv-modal-dialog:not([open]) {
+    display: none;
+}
+
+dialog.mapv-modal-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.mapv-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    overflow: hidden;
+    background: var(--bg-panel);
+}
+
+.mapv-modal-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 6px 8px;
+    background: var(--bg-header);
+    border: 1px solid rgba(74, 85, 104, 0.45);
+    border-radius: 5px;
+    flex-shrink: 0;
+}
+
+.mapv-modal-stage,
+.mapv-modal-dialog .mapv-stage-wrap {
+    flex: 1 1 auto;
+    min-height: 180px;
+}
+
+.mapv-modal-dialog .mapv-stage {
+    flex: 1 1 auto;
+    height: 100%;
+    max-height: none;
+    min-height: 180px;
+}
+
+/* Floating PiP Window Responsive Stretching */
+.pip-win-body .mapv-viewer,
+.pip-win-body .mapv-root {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    border: none;
+    border-radius: 0;
+}
+
+.pip-win-body .mapv-panel-preview,
+.pip-win-body .mapv-panel-ini,
+.pip-win-body .mapv-ini-host {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.pip-win-body .mapv-stage-wrap {
+    flex: 1 1 auto;
+    min-height: 160px;
+}
+
+.pip-win-body .mapv-stage {
+    flex: 1 1 auto;
+    height: 100%;
+    max-height: none;
+    min-height: 160px;
+}
+
+/* ==========================================================================
+   Map Modal Dialogs (Export Image, Inject [PreviewPack], VFS Details)
+   ========================================================================== */
+
+.mapd-body {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    font-size: 12px;
+    color: var(--text-main);
+}
+
+.mapd-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 10px;
+    background: rgba(15, 17, 26, 0.55);
+    border: 1px solid rgba(74, 85, 104, 0.45);
+    border-radius: 5px;
+}
+
+.mapd-section-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--accent);
+}
+
+.mapd-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.mapd-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 10px;
+}
+
+.mapd-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.mapd-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.mapd-presets,
+.mapd-seg-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.mapd-preset-btn,
+.mapd-seg-btn {
+    height: 25px;
+    padding: 0 9px;
+    background: var(--bg-input);
+    border: 1px solid rgba(74, 85, 104, 0.68);
+    border-radius: 4px;
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.11s ease, border-color 0.11s ease, color 0.11s ease;
+}
+
+.mapd-preset-btn:hover:not(:disabled),
+.mapd-seg-btn:hover:not(:disabled) {
+    background: #3a4659;
+    color: #ffffff;
+}
+
+.mapd-preset-btn.active,
+.mapd-preset-btn.is-active,
+.mapd-seg-btn.active,
+.mapd-seg-btn.is-active {
+    background: rgba(0, 255, 170, 0.18);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.mapd-preset-btn:disabled,
+.mapd-seg-btn:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+
+.mapd-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.mapd-slider-row input[type="range"] {
+    flex: 1;
+    accent-color: var(--accent);
+}
+
+.mapd-slider-val {
+    min-width: 38px;
+    text-align: right;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Aspect-Lock & Dimension Inputs Row */
+.mapd-aspect-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.mapd-dim-inputs {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.mapd-dim-inputs input[type="number"] {
+    width: 78px;
+    height: 26px;
+    padding: 0 7px;
+    background: #0d111b;
+    border: 1px solid rgba(74, 85, 104, 0.78);
+    border-radius: 4px;
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    outline: none;
+}
+
+.mapd-dim-inputs input[type="number"]:focus {
+    border-color: var(--accent);
+}
+
+.mapd-dim-x {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-weight: 700;
+}
+
+.mapd-size-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(0, 255, 170, 0.14);
+    border: 1px solid rgba(0, 255, 170, 0.48);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.mapd-checkbox-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 10px;
+}
+
+.mapd-checkbox-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-main);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.mapd-checkbox-row input[type="checkbox"] {
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.mapd-dest-wrap.is-disabled {
+    opacity: 0.48;
+    pointer-events: none;
+}
+
+.mapd-info-box {
+    padding: 7px 10px;
+    border-radius: 4px;
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #bae6fd;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.mapd-warn-box {
+    padding: 7px 10px;
+    border-radius: 4px;
+    background: rgba(236, 201, 75, 0.12);
+    border: 1px solid rgba(236, 201, 75, 0.45);
+    color: #f6e05e;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+/* VFS Details Dialog */
+.mapd-vfs-grid {
+    display: grid;
+    grid-template-columns: 145px minmax(0, 1fr);
+    gap: 4px 10px;
+    font-size: 11.5px;
+}
+
+.mapd-vfs-key {
+    color: var(--text-muted);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.mapd-vfs-val {
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.mapd-vfs-val.is-found {
+    color: var(--accent);
+}
+
+.mapd-vfs-val.is-missing {
+    color: #94a3b8;
+    font-style: italic;
+}
+
+.mapd-vfs-val.is-builtin {
+    color: #7dd3fc;
+}
+
+.mapd-vfs-list,
+.mapd-vfs-roots {
+    display: flex;
+    flex-direction: column;
+    max-height: 200px;
+    overflow-y: auto;
+    background: #0b0e17;
+    border: 1px solid rgba(74, 85, 104, 0.5);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+}
+
+.mapd-vfs-roots {
+    max-height: 96px;
+}
+
+.mapd-vfs-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px;
+    border-bottom: 1px solid rgba(74, 85, 104, 0.2);
+    color: var(--text-main);
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.mapd-vfs-item:last-child {
+    border-bottom: none;
+}
+
+.mapd-vfs-idx {
+    min-width: 24px;
+    text-align: right;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.mapd-vfs-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mapd-vfs-empty {
+    padding: 10px;
+    color: var(--text-muted);
+    text-align: center;
+    font-style: italic;
+}
+
+.mapd-vfs-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin: 0;
+    padding-left: 16px;
+    color: #f6e05e;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+/* Max dimension controls and Multi-Map Batch Preview Generator */
+.mapv-maxdim-group {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.mapv-maxdim-group .ame-num-stepper {
+    width: 96px;
+}
+
+.mapv-batch {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: var(--bg-dark);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    min-width: 0;
+}
+
+.mapv-batch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+}
+
+.mapv-batch-form {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 8px;
+    background: #141925;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+}
+
+.mapv-batch-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.mapv-batch-progress {
+    width: 100%;
+    height: 7px;
+    background: #0b0e17;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.mapv-batch-progress[hidden] {
+    display: none !important;
+}
+
+.mapv-batch-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #00ccff 0%, #00ffaa 100%);
+    transition: width 0.12s ease-out;
+}
+
+.mapv-batch-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 6px;
+    background: #0b0e17;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+}
+
+.mapv-batch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 5px;
+    border-radius: 3px;
+    color: var(--text-main);
+    min-width: 0;
+}
+
+.mapv-batch-row:nth-child(even) {
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.mapv-batch-status {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+
+.mapv-batch-status.is-ok {
+    color: var(--accent);
+}
+
+.mapv-batch-status.is-err {
+    color: #fc8181;
+}
+
+.mapv-batch-status.is-run {
+    color: #63b3ed;
+}

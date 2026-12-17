@@ -1,0 +1,153 @@
+/* ==========================================================================
+   Advanced MIX Editor — Design Tokens, Reset, Splash & Dark Scrollbars
+   ========================================================================== */
+
+
+:root {
+    --bg-dark: #0f111a;
+    --bg-panel: #1a202c;
+    --bg-header: #232936;
+    --bg-toolbar: #252e3e;
+    --bg-input: #2d3748;
+    --accent: #00ffaa;
+    --accent-hover: #00cca0;
+    --text-main: #e2e8f0;
+    --text-muted: #a0aec0;
+    --border: #4a5568;
+    --border-subtle: #2d3748;
+    --selected: #3182ce;
+    --selection-border: #63b3ed;
+    --error: #ff4444;
+    --danger: #e53e3e;
+    --danger-hover: #c53030;
+    --warning: #ecc94b;
+    --success: #48bb78;
+    --info: #00ccff;
+    --folder-color: #ecc94b;
+    --mix-color: #00ffaa;
+    --font-ui: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --font-mono: 'Consolas', 'Cascadia Mono', 'Courier New', monospace;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+html,
+body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--bg-dark);
+    color: var(--text-main);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    user-select: none;
+    color-scheme: dark;
+}
+
+/* ==========================================================================
+   SPLASH SCREEN
+   ========================================================================== */
+
+#splashScreen {
+    position: fixed;
+    inset: 0;
+    background: var(--bg-dark);
+    z-index: 999999;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    color: #ffffff;
+    font-family: var(--font-ui);
+    cursor: pointer;
+    transition: opacity 0.8s ease-out;
+}
+
+#splashScreen.hidden {
+    opacity: 0;
+    pointer-events: none;
+}
+
+html.no-splash #splashScreen {
+    display: none !important;
+}
+
+.splash-logo-wrap {
+    margin-bottom: 24px;
+    animation: ameFadeIn 0.6s ease-out;
+}
+
+.splash-title {
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--accent);
+    text-shadow: 0 0 16px rgba(0, 255, 170, 0.35);
+    margin-bottom: 8px;
+    text-align: center;
+    letter-spacing: 2px;
+}
+
+.splash-version {
+    display: block;
+    margin-top: 6px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-main);
+    opacity: 0.8;
+    letter-spacing: 1px;
+    text-shadow: none;
+}
+
+.splash-credits {
+    font-size: 13px;
+    color: var(--text-muted);
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+}
+
+@keyframes ameFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* --- DARK SCROLLBARS (WebView2 / Chromium) --- */
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-track {
+    background: #0f111a;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #2d3748;
+    border: 2px solid #0f111a;
+    border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #4a5568;
+}
+
+::-webkit-scrollbar-thumb:active {
+    background: #00ffaa;
+}
+
+::-webkit-scrollbar-corner {
+    background: #0f111a;
+}

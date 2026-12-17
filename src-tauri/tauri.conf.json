@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Advanced-MIX-Editor",
+  "version": "1.0.0",
+  "identifier": "com.fs-21.advancedmixeditor",
+  "build": {
+    "beforeBuildCommand": "",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Advanced MIX Editor v1.0.0",
+        "width": 1180,
+        "height": 740,
+        "minWidth": 860,
+        "minHeight": 560,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": true,
+        "center": true,
+        "visible": false,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "FS-21",
+    "copyright": "Copyright (C) 2026 FS-21",
+    "targets": ["appimage", "deb", "rpm"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["mix"],
+        "name": "Command & Conquer MIX Archive",
+        "description": "Westwood Studios MIX Archive File",
+        "role": "Editor"
+      },
+      {
+        "ext": ["mmx"],
+        "name": "Command & Conquer MMX Archive",
+        "description": "Red Alert 2 / Yuri's Revenge Expansion MIX Archive",
+        "role": "Editor"
+      },
+      {
+        "ext": ["yro"],
+        "name": "Command & Conquer YRO Archive",
+        "description": "Yuri's Revenge MIX Archive File",
+        "role": "Editor"
+      }
+    ]
+  }
+}

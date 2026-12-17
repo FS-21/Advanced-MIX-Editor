@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced MIX Editor</title>
+    <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,%3Csvg width='64' height='64' viewBox='0 0 64 64' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='64' height='64' rx='14' fill='%230d0e12'/%3E%3Crect x='1.5' y='1.5' width='61' height='61' rx='12.5' stroke='%2300ffaa' stroke-opacity='0.35' stroke-width='1.5'/%3E%3Cg stroke='%2300ff9d' stroke-width='1.4' stroke-linejoin='round'%3E%3Cpolygon points='32,27 50,35 32,43 14,35' fill='%2300ff9d' fill-opacity='0.14'/%3E%3Cpolyline points='14,42 32,50 50,42' stroke-opacity='0.75'/%3E%3Cpolyline points='14,49 32,57 50,49' stroke-opacity='0.45'/%3E%3C/g%3E%3Ctext x='32' y='21' text-anchor='middle' fill='%23ffffff' font-family='Verdana, sans-serif' font-weight='900' font-size='18' letter-spacing='-0.5'%3EAME%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="css/tokens.css">
+    <link rel="stylesheet" href="css/chrome.css">
+    <link rel="stylesheet" href="css/explorer.css">
+    <link rel="stylesheet" href="css/search.css">
+    <link rel="stylesheet" href="css/viewer_media.css">
+    <link rel="stylesheet" href="css/viewer_audio.css">
+    <link rel="stylesheet" href="css/viewer_text_hex.css">
+    <link rel="stylesheet" href="css/code_editor.css">
+    <link rel="stylesheet" href="css/viewer_video.css">
+    <link rel="stylesheet" href="css/viewer_mix.css">
+    <link rel="stylesheet" href="css/viewer_shp.css">
+    <link rel="stylesheet" href="css/viewer_vxl.css">
+    <link rel="stylesheet" href="css/viewer_csf.css">
+    <link rel="stylesheet" href="css/viewer_tmp.css">
+    <link rel="stylesheet" href="css/viewer_map.css">
+    <link rel="stylesheet" href="css/viewer_fnt.css">
+    <link rel="stylesheet" href="css/pip.css">
+    <link rel="stylesheet" href="css/tasks_panel.css">
+    <link rel="stylesheet" href="css/windows.css">
+    <link rel="stylesheet" href="css/dialogs.css">
+</head>
+
+<body>
+    <!-- SPLASH SCREEN (FS-21 AME) -->
+    <div id="splashScreen" role="status" data-i18n-aria-label="aria_splash_starting" aria-label="Starting Advanced MIX Editor">
+        <div class="splash-logo-wrap">
+            <svg width="220" height="220" viewBox="0 0 260 260" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect width="260" height="260" rx="30" fill="#0b0c10" />
+                <rect x="2" y="2" width="256" height="256" rx="28" stroke="#00ffaa" stroke-opacity="0.28" stroke-width="2" />
+
+                <!-- Isometric FS-21 Grid Base -->
+                <g transform="translate(130, 198)" stroke="#00ff9d" stroke-linecap="round">
+                    <path d="M-98 0 L0 -46 L98 0 L0 46 Z" stroke-width="1.5" stroke-opacity="0.45" fill="#00ff9d" fill-opacity="0.04" />
+                    <path d="M-73.5 -11.5 L24.5 34.5 M-49 -23 L49 23 M-24.5 -34.5 L73.5 11.5" stroke-width="0.9" stroke-opacity="0.25" />
+                    <path d="M73.5 -11.5 L-24.5 34.5 M49 -23 L-49 23 M24.5 -34.5 L-73.5 11.5" stroke-width="0.9" stroke-opacity="0.25" />
+                </g>
+
+                <!-- Layered MIX Archive Cube -->
+                <g transform="translate(130, 134)" stroke-linejoin="round">
+                    <path d="M-64 16 L0 46 L64 16 L64 30 L0 60 L-64 30 Z" fill="#14232c" stroke="#00ffaa" stroke-width="1.8" stroke-opacity="0.55" />
+                    <path d="M-64 -2 L0 28 L64 -2 L64 12 L0 42 L-64 12 Z" fill="#182c36" stroke="#00ffaa" stroke-width="1.8" stroke-opacity="0.78" />
+                    <path d="M0 -48 L64 -18 L0 12 L-64 -18 Z" fill="#1e3842" stroke="#00ffaa" stroke-width="2.2" />
+                    <path d="M-64 -18 L0 12 L0 26 L-64 -4 Z" fill="#13252f" stroke="#00ffaa" stroke-width="1.8" />
+                    <path d="M64 -18 L0 12 L0 26 L64 -4 Z" fill="#0f1d26" stroke="#00ffaa" stroke-width="1.8" />
+                    <path d="M0 -30 L26 -18 L0 -6 L-26 -18 Z" fill="#00ffaa" fill-opacity="0.22" stroke="#00ffaa" stroke-width="1.4" />
+                    <circle cx="0" cy="-18" r="4" fill="#00ffaa" />
+                </g>
+
+                <!-- AME Monogram -->
+                <text x="130" y="64" text-anchor="middle" fill="#ffffff" font-family="'Segoe UI', Verdana, sans-serif"
+                    font-weight="900" font-size="44" letter-spacing="4">AME</text>
+            </svg>
+        </div>
+        <div class="splash-title">
+            Advanced MIX Editor
+            <span class="splash-version">v1.0.0</span>
+        </div>
+        <div class="splash-credits" data-i18n="splash_by">By FS-21</div>
+    </div>
+
+    <!-- MAIN APPLICATION SHELL -->
+    <div id="app">
+        <!-- CHROME-STYLE TAB BAR -->
+        <div id="tabBar" class="single-tab">
+            <div class="tab-nav-btn" id="tabPrevBtn" role="button" tabindex="0" data-i18n-tooltip="tt_prev_tab" data-tooltip="Previous tab (Ctrl+Shift+Tab)">◀</div>
+            <div class="tab-scroll-btn" id="tabScrollLeft" role="button" tabindex="0" data-i18n-tooltip="tt_scroll_tabs_left" data-tooltip="Scroll tabs left">‹</div>
+            <div id="tabsContainer" role="tablist">
+                <!-- Tabs rendered dynamically -->
+            </div>
+            <button type="button" class="new-tab-btn" id="newTabBtn" data-i18n-tooltip="tt_new_tab" data-tooltip="New tab (Ctrl+T)">+</button>
+            <div class="tab-scroll-btn" id="tabScrollRight" role="button" tabindex="0" data-i18n-tooltip="tt_scroll_tabs_right" data-tooltip="Scroll tabs right">›</div>
+            <div class="tab-nav-btn" id="tabNextBtn" role="button" tabindex="0" data-i18n-tooltip="tt_next_tab" data-tooltip="Next tab (Ctrl+Tab)">▶</div>
+
+            <div class="tabs-dropdown-btn" id="tabsDropdownBtn" role="button" tabindex="0" data-i18n-tooltip="tt_tabs_dropdown" data-tooltip="Search and list open tabs">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="12" cy="5" r="2.5" />
+                    <circle cx="12" cy="12" r="2.5" />
+                    <circle cx="12" cy="19" r="2.5" />
+                </svg>
+            </div>
+
+            <!-- Tabs Search Dropdown -->
+            <div id="tabsDropdown" role="menu">
+                <div class="tabs-search-container">
+                    <input type="text" id="tabsSearchInput" data-i18n-placeholder="ph_search_tabs" placeholder="Search tabs..." autocomplete="off">
+                    <span class="tabs-search-clear" id="tabsSearchClear" role="button" tabindex="0" data-i18n-tooltip="tt_clear_filter" data-tooltip="Clear filter">&times;</span>
+                </div>
+                <div class="tabs-list-container" id="tabsDropdownList">
+                    <!-- Tab list items rendered dynamically -->
+                </div>
+            </div>
+        </div>
+
+        <!-- MENU BAR -->
+        <div id="topBar">
+            <div id="mainMenu" class="menu-bar" role="menubar">
+                <!-- FILE -->
+                <div class="menu-item" id="menuItemFile">
+                    <button type="button" class="menu-btn" data-i18n="menu_file">File</button>
+                    <div class="menu-dropdown" role="menu">
+                        <div class="menu-action" data-action="new-tab" data-i18n-tooltip="tt_new_tab">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>
+                            <span data-i18n="menu_new_tab">New Tab</span>
+                            <span class="shortcut" data-shortcut-action="new-tab">Ctrl+T</span>
+                        </div>
+                        <div class="menu-action" data-action="new-window" data-i18n-tooltip="tt_new_window">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="12" y1="12" x2="12" y2="17"/><line x1="9.5" y1="14.5" x2="14.5" y2="14.5"/></svg></span>
+                            <span data-i18n="menu_new_window">New Window</span>
+                            <span class="shortcut" data-shortcut-action="new-window">Ctrl+Alt+N</span>
+                        </div>
+                        <div class="menu-action" data-action="open-folder" data-i18n-tooltip="tt_open_folder">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>
+                            <span data-i18n="menu_open_folder">Open Folder...</span>
+                            <span class="shortcut" data-shortcut-action="open-folder">Ctrl+Shift+O</span>
+                        </div>
+                        <div class="menu-action" data-action="open-mix" data-i18n-tooltip="tt_open_mix">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg></span>
+                            <span data-i18n="menu_open_mix">Open MIX Archive...</span>
+                            <span class="shortcut" data-shortcut-action="open-mix">Ctrl+O</span>
+                        </div>
+                        <div class="menu-submenu-item">
+                            <div class="menu-action menu-submenu-trigger" data-submenu="new-menu" data-action="new-menu" data-i18n-tooltip="tt_menu_new" aria-haspopup="true" aria-expanded="false">
+                                <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>
+                                <span data-i18n="menu_new">New</span>
+                                <span class="menu-submenu-arrow" aria-hidden="true">▸</span>
+                            </div>
+                            <div class="menu-submenu" role="menu">
+                                <div class="menu-action" data-action="new-folder" data-i18n-tooltip="tt_new_folder">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg></span>
+                                    <span data-i18n="menu_new_folder">New Folder...</span>
+                                    <span class="shortcut" data-shortcut-action="new-folder">Ctrl+Shift+N</span>
+                                </div>
+                                <div class="menu-divider"></div>
+                                <div class="menu-action" data-action="new-mix" data-i18n-tooltip="tt_new_mix">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg></span>
+                                    <span data-i18n="menu_new_mix">New MIX Archive...</span>
+                                    <span class="shortcut" data-shortcut-action="new-mix">Ctrl+N</span>
+                                </div>
+                                <div class="menu-action" data-action="new-bag" data-i18n-tooltip="tt_new_bag">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9v6"/><path d="M10.5 7v10"/><path d="M14 10v4"/><path d="M17.5 8v8"/></svg></span>
+                                    <span data-i18n="menu_new_bag">New Audio Bank (.bag / .idx)...</span>
+                                </div>
+                                <div class="menu-divider"></div>
+                                <div class="menu-action" data-action="new-text" data-i18n-tooltip="tt_new_text">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg></span>
+                                    <span data-i18n="menu_new_text">Text / INI File...</span>
+                                </div>
+                                <div class="menu-action" data-action="new-csf" data-i18n-tooltip="tt_new_csf">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="13" y2="13"/></svg></span>
+                                    <span data-i18n="menu_new_csf">New CSF String Table...</span>
+                                </div>
+                                <div class="menu-action" data-action="new-fnt" data-i18n-tooltip="tt_new_fnt">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span>
+                                    <span data-i18n="menu_new_fnt">Font (.fnt)...</span>
+                                </div>
+                                <div class="menu-divider"></div>
+                                <div class="menu-action" data-action="new-pal" data-i18n-tooltip="tt_new_pal">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg></span>
+                                    <span data-i18n="menu_new_pal">Palette (.pal / JASC)...</span>
+                                </div>
+                                <div class="menu-action" data-action="new-shp" data-i18n-tooltip="tt_new_shp">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg></span>
+                                    <span data-i18n="menu_new_shp">SHP Sprite (.shp)...</span>
+                                </div>
+                                <div class="menu-action" data-action="new-tmp" data-i18n-tooltip="tt_new_tmp">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></span>
+                                    <span data-i18n="menu_new_tmp">TMP Terrain (.tmp / .tem)...</span>
+                                </div>
+                                <div class="menu-action" data-action="new-image" data-i18n-tooltip="tt_new_image">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span>
+                                    <span data-i18n="menu_new_image">Blank Image (.pcx / .png / .bmp)...</span>
+                                </div>
+                                <div class="menu-divider"></div>
+                                <div class="menu-action" data-action="new-audio" data-i18n-tooltip="tt_new_audio">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></span>
+                                    <span data-i18n="menu_new_audio">Silent Audio (.wav / .aud)...</span>
+                                </div>
+                                <div class="menu-divider"></div>
+                                <div class="menu-action" data-action="new-vpl" data-i18n-tooltip="tt_new_vpl">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="6.34" y1="17.66" x2="4.93" y2="19.07"/><line x1="19.07" y1="4.93" x2="17.66" y2="6.34"/></svg></span>
+                                    <span data-i18n="menu_new_vpl">VPL Shading Table (.vpl)...</span>
+                                </div>
+                                <div class="menu-action" data-action="new-vxl" data-i18n-tooltip="tt_new_vxl">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polyline points="3 7 12 12 21 7"/><line x1="12" y1="12" x2="12" y2="22"/><line x1="7.5" y1="4.5" x2="16.5" y2="9.5" opacity="0.5"/></svg></span>
+                                    <span data-i18n="menu_new_vxl">VXL Voxel (.vxl)...</span>
+                                </div>
+                                <div class="menu-action" data-action="new-hva" data-i18n-tooltip="tt_new_hva">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="12" cy="12" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="18" cy="6" r="2"/><line x1="7.8" y1="7.8" x2="10.2" y2="10.2"/><line x1="13.8" y1="13.8" x2="16.2" y2="16.2"/><line x1="13.8" y1="10.2" x2="16.6" y2="7.4"/></svg></span>
+                                    <span data-i18n="menu_new_hva">HVA Animation (.hva)...</span>
+                                </div>
+                                <div class="menu-divider"></div>
+                                <div class="menu-action" data-action="new-binary" data-i18n-tooltip="tt_new_binary">
+                                    <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h2v6H7z"/><path d="M12 9h5"/><path d="M12 12h5"/><path d="M12 15h3"/></svg></span>
+                                    <span data-i18n="menu_new_binary">Empty Binary File (.bin)...</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="mix-properties" data-i18n-tooltip="tt_mix_properties">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+                            <span data-i18n="menu_mix_properties">MIX Properties...</span>
+                            <span class="shortcut" data-shortcut-action="mix-properties">Alt+Enter</span>
+                        </div>
+                        <div class="menu-action" data-action="verify-checksum" data-i18n-tooltip="tt_verify_checksum">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span>
+                            <span data-i18n="menu_verify_checksum">Verify SHA-1 Checksum</span>
+                        </div>
+                        <div class="menu-action" data-action="repair-mix" data-i18n-tooltip="tt_repair_mix">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span>
+                            <span data-i18n="menu_repair_mix">Diagnose / Repair MIX...</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="open-in-explorer" data-i18n-tooltip="tt_open_in_explorer">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></span>
+                            <span data-i18n="menu_open_in_explorer">Open in System File Manager</span>
+                        </div>
+                        <div class="menu-action" data-action="file-associations" data-i18n-tooltip="tt_file_associations">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
+                            <span data-i18n="menu_file_associations">Associate .mix / .mmx / .yro Files</span>
+                        </div>
+                        <div class="menu-action" data-action="manage-profiles" data-i18n-tooltip="tt_manage_profiles">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>
+                            <span data-i18n="menu_manage_profiles">Paths, Games &amp; Aliases...</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="close-tab" data-i18n-tooltip="tt_close_tab">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></span>
+                            <span data-i18n="menu_close_tab">Close Tab</span>
+                            <span class="shortcut" data-shortcut-action="close-tab">Ctrl+W</span>
+                        </div>
+                        <div class="menu-action" data-action="reopen-tab" data-i18n-tooltip="tt_reopen_tab">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg></span>
+                            <span data-i18n="menu_reopen_tab">Reopen Last Closed Tab</span>
+                            <span class="shortcut" data-shortcut-action="reopen-tab">Ctrl+Shift+T</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="exit" data-i18n-tooltip="tt_exit">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></span>
+                            <span data-i18n="menu_exit">Exit</span>
+                            <span class="shortcut">Alt+F4</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- EDIT -->
+                <div class="menu-item" id="menuItemEdit">
+                    <button type="button" class="menu-btn" data-i18n="menu_edit">Edit</button>
+                    <div class="menu-dropdown" role="menu">
+                        <div class="menu-action" data-action="copy" data-i18n-tooltip="tt_copy">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span>
+                            <span data-i18n="menu_copy">Copy</span>
+                            <span class="shortcut" data-shortcut-action="copy">Ctrl+C</span>
+                        </div>
+                        <div class="menu-action" data-action="cut" data-i18n-tooltip="tt_cut">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg></span>
+                            <span data-i18n="menu_cut">Cut</span>
+                            <span class="shortcut" data-shortcut-action="cut">Ctrl+X</span>
+                        </div>
+                        <div class="menu-action" data-action="paste" data-i18n-tooltip="tt_paste">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg></span>
+                            <span data-i18n="menu_paste">Paste</span>
+                            <span class="shortcut" data-shortcut-action="paste">Ctrl+V</span>
+                        </div>
+                        <div class="menu-action" data-action="duplicate" data-i18n-tooltip="tt_duplicate">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="13" height="13" rx="2" ry="2"/><path d="M11 21h7a2 2 0 0 0 2-2v-7"/><line x1="9.5" y1="7" x2="9.5" y2="12"/><line x1="7" y1="9.5" x2="12" y2="9.5"/></svg></span>
+                            <span data-i18n="menu_duplicate">Duplicate...</span>
+                            <span class="shortcut" data-shortcut-action="duplicate">Ctrl+D</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="rename" data-i18n-tooltip="tt_rename">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></span>
+                            <span data-i18n="menu_rename">Rename</span>
+                            <span class="shortcut" data-shortcut-action="rename">F2</span>
+                        </div>
+                        <div class="menu-action menu-action-danger" data-action="delete" data-i18n-tooltip="tt_delete">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></span>
+                            <span data-i18n="menu_delete">Delete</span>
+                            <span class="shortcut" data-shortcut-action="delete">Del</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="select-all" data-i18n-tooltip="tt_select_all">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 2"/></svg></span>
+                            <span data-i18n="menu_select_all">Select All</span>
+                            <span class="shortcut" data-shortcut-action="select-all">Ctrl+A</span>
+                        </div>
+                        <div class="menu-action" data-action="invert-selection" data-i18n-tooltip="tt_invert_selection">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg></span>
+                            <span data-i18n="menu_invert_selection">Invert Selection</span>
+                        </div>
+                        <div class="menu-action" data-action="deselect-all" data-i18n-tooltip="tt_deselect_all">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg></span>
+                            <span data-i18n="menu_deselect_all">Deselect All</span>
+                            <span class="shortcut" data-shortcut-action="deselect-all">Esc</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="preferences" data-i18n-tooltip="tt_preferences">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+                            <span data-i18n="menu_preferences">Preferences...</span>
+                            <span class="shortcut" data-shortcut-action="preferences">Ctrl+,</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- VIEW -->
+                <div class="menu-item" id="menuItemView">
+                    <button type="button" class="menu-btn" data-i18n="menu_view">View</button>
+                    <div class="menu-dropdown" role="menu">
+                        <div class="menu-action" data-action="toggle-split" data-i18n-tooltip="tt_toggle_split">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg></span>
+                            <span data-i18n="menu_toggle_split">Split View (2 Panes)</span>
+                            <span class="shortcut" data-shortcut-action="toggle-split">Ctrl+\</span>
+                        </div>
+                        <div class="menu-action" data-action="toggle-inspector" data-i18n-tooltip="tt_toggle_inspector">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg></span>
+                            <span data-i18n="menu_toggle_inspector">Inspector Panel</span>
+                            <span class="shortcut" data-shortcut-action="toggle-inspector">Ctrl+I</span>
+                        </div>
+                        <div class="menu-action" data-action="toggle-tasks" data-i18n-tooltip="tt_toggle_tasks">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg></span>
+                            <span data-i18n="menu_tasks_panel">Background Tasks</span>
+                            <span class="shortcut" data-shortcut-action="toggle-tasks">Ctrl+Shift+J</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="toggle-col-id" data-i18n-tooltip="tt_pref_show_id_hex">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg></span>
+                            <span data-i18n="menu_col_id">Show Hex ID Column (MIX)</span>
+                        </div>
+                        <div class="menu-action" data-action="toggle-col-offset" data-i18n-tooltip="tt_pref_show_offset">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>
+                            <span data-i18n="menu_col_offset">Show Offset Column (MIX)</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="reload-pane" data-i18n-tooltip="tt_reload_pane">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></span>
+                            <span data-i18n="menu_reload_pane">Reload Active Pane</span>
+                            <span class="shortcut" data-shortcut-action="reload-pane">F5</span>
+                        </div>
+                        <div class="menu-action" data-action="reload-all" data-i18n-tooltip="tt_reload_all">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></span>
+                            <span data-i18n="menu_reload_all">Reload All Tabs</span>
+                            <span class="shortcut" data-shortcut-action="reload-all">Ctrl+F5</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="toggle-splash" data-i18n-tooltip="tt_pref_show_splash">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>
+                            <span data-i18n="menu_toggle_splash">Show Splash Screen</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SEARCH -->
+                <div class="menu-item" id="menuItemSearch">
+                    <button type="button" class="menu-btn" data-i18n="menu_search">Search</button>
+                    <div class="menu-dropdown" role="menu">
+                        <div class="menu-action" data-action="open-search" data-i18n-tooltip="tt_open_search">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+                            <span data-i18n="menu_open_search">Search Files (New Tab)...</span>
+                            <span class="shortcut" data-shortcut-action="open-search">Ctrl+Shift+F</span>
+                        </div>
+                        <div class="menu-action" data-action="focus-filter" data-i18n-tooltip="tt_focus_filter">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></span>
+                            <span data-i18n="menu_focus_filter">Filter Active Pane</span>
+                            <span class="shortcut" data-shortcut-action="focus-filter">Ctrl+F</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="search-active-pane" data-i18n-tooltip="tt_search_active_pane">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+                            <span data-i18n="menu_search_active_pane">Search in Active Pane</span>
+                        </div>
+                        <div class="menu-action" data-action="search-all-tabs" data-i18n-tooltip="tt_search_all_tabs">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><circle cx="11" cy="12" r="3"/><line x1="15.5" y1="16.5" x2="13.2" y2="14.2"/></svg></span>
+                            <span data-i18n="menu_search_all_tabs">Search in All Open Tabs</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- WINDOW -->
+                <div class="menu-item" id="menuItemWindow">
+                    <button type="button" class="menu-btn" data-i18n="menu_window">Window</button>
+                    <div class="menu-dropdown" role="menu">
+                        <div class="menu-action" data-action="new-window" data-i18n-tooltip="tt_new_window">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="12" y1="12" x2="12" y2="17"/><line x1="9.5" y1="14.5" x2="14.5" y2="14.5"/></svg></span>
+                            <span data-i18n="menu_new_window">New Window</span>
+                            <span class="shortcut" data-shortcut-action="new-window">Ctrl+Alt+N</span>
+                        </div>
+                        <div class="menu-action" data-action="detach-active-tab" data-i18n-tooltip="tt_detach_tab">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="14" rx="2"/><line x1="3" y1="10" x2="17" y2="10"/><path d="M13 3h8v8"/><line x1="21" y1="3" x2="13" y2="11"/></svg></span>
+                            <span data-i18n="menu_detach_tab">Move Active Tab to New Window</span>
+                        </div>
+                        <div class="menu-action" data-action="merge-all-windows" data-i18n-tooltip="tt_merge_windows">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><polyline points="8 14 12 17 16 14"/><line x1="12" y1="11" x2="12" y2="17"/></svg></span>
+                            <span data-i18n="menu_merge_windows">Merge All Windows Here</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="pip-cascade" data-i18n-tooltip="tt_pip_cascade">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="12" height="10" rx="1.5"/><path d="M9 17v1.5A1.5 1.5 0 0 0 10.5 20h9a1.5 1.5 0 0 0 1.5-1.5v-8A1.5 1.5 0 0 0 19.5 9H18"/><path d="M6 13v2.5A1.5 1.5 0 0 0 7.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-8A1.5 1.5 0 0 0 16.5 6H15"/></svg></span>
+                            <span data-i18n="menu_pip_cascade">Cascade Floating Windows</span>
+                        </div>
+                        <div class="menu-action" data-action="pip-tile" data-i18n-tooltip="tt_pip_tile">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></span>
+                            <span data-i18n="menu_pip_tile">Tile Floating Windows</span>
+                        </div>
+                        <div class="menu-action" data-action="pip-minimize-all" data-i18n-tooltip="tt_pip_minimize_all">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="18" x2="19" y2="18"/><rect x="5" y="5" width="14" height="9" rx="1.5"/></svg></span>
+                            <span data-i18n="menu_pip_minimize_all">Minimize All Floating Windows</span>
+                        </div>
+                        <div class="menu-action menu-action-danger" data-action="pip-close-all" data-i18n-tooltip="tt_pip_close_all">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg></span>
+                            <span data-i18n="menu_pip_close_all">Close All Floating Windows</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- HELP -->
+                <div class="menu-item" id="menuItemHelp">
+                    <button type="button" class="menu-btn" data-i18n="menu_help">Help</button>
+                    <div class="menu-dropdown" role="menu">
+                        <div class="menu-action" data-action="shortcuts" data-i18n-tooltip="tt_shortcuts">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2" ry="2"/><line x1="6" y1="8" x2="6.01" y2="8"/><line x1="10" y1="8" x2="10.01" y2="8"/><line x1="14" y1="8" x2="14.01" y2="8"/><line x1="18" y1="8" x2="18.01" y2="8"/><line x1="8" y1="16" x2="16" y2="16"/></svg></span>
+                            <span data-i18n="menu_shortcuts">Keyboard Shortcuts</span>
+                            <span class="shortcut" data-shortcut-action="shortcuts">F1</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="check-updates" data-i18n-tooltip="tt_check_updates">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
+                            <span data-i18n="menu_check_updates">Check for Updates...</span>
+                        </div>
+                        <div class="menu-action" data-action="open-github" data-i18n-tooltip="tt_open_github">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></span>
+                            <span data-i18n="menu_open_github">GitHub Repository...</span>
+                        </div>
+                        <div class="menu-divider"></div>
+                        <div class="menu-action" data-action="about" data-i18n-tooltip="tt_about">
+                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>
+                            <span data-i18n="menu_about">About Advanced MIX Editor</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- QUICK SAVED PATHS & ALIASES DROPDOWN -->
+            <div class="profiles-quick-wrap" id="profilesQuickWrap">
+                <button type="button" id="profilesQuickBtn" class="profiles-quick-btn" data-i18n-tooltip="tt_profiles_quick" data-tooltip="Quick access to saved Paths, Games &amp; Aliases">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#00ffaa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+                    <span data-i18n="btn_paths_quick">Paths</span>
+                    <span class="profiles-caret">▾</span>
+                </button>
+                <div id="profilesQuickDropdown" class="profiles-quick-dropdown" role="menu">
+                    <!-- Populated dynamically -->
+                </div>
+            </div>
+        </div>
+
+        <!-- QUICK ACTION TOOLBAR -->
+        <div id="quickToolbar" class="toolbar-horizontal" role="toolbar" data-i18n-aria-label="aria_quick_toolbar" aria-label="Quick action toolbar">
+            <button type="button" class="tool-btn" data-action="open-folder" data-i18n-tooltip="tt_open_folder" data-tooltip="Open Folder (Ctrl+Shift+O)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="#ecc94b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            </button>
+            <button type="button" class="tool-btn" data-action="open-mix" data-i18n-tooltip="tt_open_mix" data-tooltip="Open MIX archive (Ctrl+O)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="#00ffaa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+            </button>
+
+            <div class="toolbar-sep"></div>
+
+            <button type="button" class="tool-btn" data-action="new-folder" data-i18n-tooltip="tt_new_folder" data-tooltip="New folder (Ctrl+Shift+N)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="#ecc94b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17" stroke="#00ffaa"/><line x1="9" y1="14" x2="15" y2="14" stroke="#00ffaa"/></svg>
+            </button>
+            <button type="button" id="btnToolbarNew" class="tool-btn tool-btn-new" data-action="toolbar-new-menu" data-i18n-tooltip="tt_toolbar_new" data-tooltip="Create a new archive or blank file in the active pane" aria-haspopup="menu" aria-expanded="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="#00ffaa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span data-i18n="btn_toolbar_new">New...</span>
+                <span class="tool-btn-caret" aria-hidden="true">▾</span>
+            </button>
+
+            <div class="toolbar-sep"></div>
+
+            <button type="button" class="tool-btn" data-action="open-search" data-i18n-tooltip="tt_open_search" data-tooltip="Search files (Ctrl+Shift+F)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="#63b3ed" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </button>
+
+            <div class="toolbar-sep"></div>
+
+            <button type="button" class="tool-btn" data-action="cut" data-i18n-tooltip="tt_cut" data-tooltip="Cut (Ctrl+X — disk folders only)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+            </button>
+            <button type="button" class="tool-btn" data-action="copy" data-i18n-tooltip="tt_copy" data-tooltip="Copy (Ctrl+C)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+            <button type="button" class="tool-btn" data-action="paste" data-i18n-tooltip="tt_paste" data-tooltip="Paste (Ctrl+V)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+            </button>
+            <button type="button" class="tool-btn" data-action="duplicate" data-i18n-tooltip="tt_duplicate" data-tooltip="Duplicate (Ctrl+D)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="13" height="13" rx="2" ry="2"/><path d="M11 21h7a2 2 0 0 0 2-2v-7"/><line x1="9.5" y1="7" x2="9.5" y2="12"/><line x1="7" y1="9.5" x2="12" y2="9.5"/></svg>
+            </button>
+
+            <div class="toolbar-sep"></div>
+
+            <button type="button" class="tool-btn" data-action="rename" data-i18n-tooltip="tt_rename" data-tooltip="Rename (F2)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            </button>
+
+            <div class="toolbar-sep"></div>
+
+            <button type="button" class="tool-btn tool-btn-danger" data-action="delete" data-i18n-tooltip="tt_delete" data-tooltip="Delete (Del)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="#f56565" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+            </button>
+
+            <div class="toolbar-sep"></div>
+
+            <button type="button" class="tool-btn" data-action="reload-pane" data-i18n-tooltip="tt_reload_pane" data-tooltip="Reload active pane (F5)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+            <button type="button" class="tool-btn" data-action="mix-properties" data-i18n-tooltip="tt_mix_properties" data-tooltip="MIX properties (Alt+Enter)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+
+            <div class="toolbar-spacer"></div>
+
+            <button type="button" class="tool-btn" data-action="toggle-split" data-i18n-tooltip="tt_toggle_split" data-tooltip="Split view (Ctrl+\)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+            </button>
+            <button type="button" id="btnToolbarTasks" class="tool-btn tool-btn-tasks" data-action="toggle-tasks" data-i18n-tooltip="tt_toggle_tasks" data-tooltip="Background tasks &amp; conversions (Ctrl+Shift+J)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
+                <span id="tasksToolbarBadge" class="tool-tasks-badge" hidden></span>
+                <span id="tasksToolbarProgress" class="tool-tasks-progress" hidden><span id="tasksToolbarProgressFill" class="tool-tasks-progress-fill"></span></span>
+            </button>
+            <button type="button" class="tool-btn" data-action="toggle-inspector" data-i18n-tooltip="tt_toggle_inspector" data-tooltip="Inspector panel (Ctrl+I)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+            </button>
+        </div>
+
+        <!-- MAIN WORKSPACE -->
+        <div id="workspace">
+            <div id="panesHost">
+                <!-- Active tab panes (1-pane, 2-pane split, or search tab) rendered here -->
+            </div>
+
+            <!-- Extensible Inspector Slot -->
+            <div id="inspectorResizer" class="panel-resizer inspector-resizer collapsed" aria-hidden="true"></div>
+            <aside id="inspectorDrawer" class="inspector-drawer collapsed" data-i18n-aria-label="aria_inspector_panel" aria-label="Inspector panel">
+                <div class="inspector-header">
+                    <span class="inspector-title" data-i18n="inspector_title">INSPECTOR</span>
+                    <div class="inspector-header-actions">
+                        <button type="button" class="inspector-pip-btn" id="inspectorPipBtn" data-action="inspector-pip" data-i18n-tooltip="tt_inspector_pip" data-i18n-aria-label="aria_inspector_pip" aria-label="Open in floating PiP window" hidden>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/></svg>
+                        </button>
+                        <button type="button" class="inspector-close-btn" id="inspectorCloseBtn" data-action="close-drawer" data-i18n-tooltip="tt_close_inspector" data-tooltip="Close inspector panel">&times;</button>
+                    </div>
+                </div>
+                <div class="inspector-body" id="inspectorBody">
+                    <div class="inspector-placeholder">
+                        <div class="inspector-placeholder-icon">
+                            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+                        </div>
+                        <div class="inspector-placeholder-title" data-i18n="inspector_no_selection">No selection</div>
+                        <div class="inspector-placeholder-hint" data-i18n="inspector_placeholder_hint">Select a file or folder to inspect its metadata and preview supported formats.</div>
+                    </div>
+                </div>
+                <div class="tasks-body" id="tasksBody" hidden></div>
+            </aside>
+        </div>
+
+        <!-- STATUS BAR -->
+        <footer id="statusBar" class="status-bar">
+            <div class="status-bar-left">
+                <div id="statusLocationInfo" class="status-item status-location" data-i18n="status_ready">Ready</div>
+                <div class="status-sep"></div>
+                <div id="statusSelectionInfo" class="status-item" data-i18n="status_zero_items">0 items</div>
+            </div>
+            <div id="pipTray" class="pip-tray" hidden></div>
+            <div class="status-bar-right">
+                <div id="statusMixBadges" class="status-item status-mix-badges"></div>
+                <div class="status-sep" id="statusMixSep"></div>
+                <div id="statusDiskInfo" class="status-item status-disk"></div>
+            </div>
+        </footer>
+    </div>
+
+    <!-- OVERLAYS & FLOATING UI -->
+    <div id="notificationBar" class="notification-bar" role="alert" aria-live="polite">
+        <span id="notificationText" class="notification-text"></span>
+        <button type="button" id="notificationClose" class="close-btn" data-i18n-aria-label="aria_close_notification" aria-label="Close notification">&times;</button>
+    </div>
+
+    <div id="uiTooltip" class="ui-tooltip" role="tooltip"></div>
+    <div id="contextMenu" class="context-menu" role="menu"></div>
+    <div id="dialogsHost"></div>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+
+</html>

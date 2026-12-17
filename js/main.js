@@ -1,0 +1,900 @@
+/**
+ * Advanced MIX Editor — Application Bootstrap, Tauri Event Wiring & Native OS Drag-Drop
+ */
+
+import { api, isNativeApp, getCurrentWindowLabel, listenEvent, listenWindowEvent, listenDragDrop } from './core/native_bridge.js';
+import { t, initLanguageSelector } from './i18n/index.js';
+import { syncMenuShortcuts } from './core/hotkeys.js';
+import {
+    state,
+    createExplorerTab,
+    createPaneState,
+    getActiveTab,
+    getActivePane,
+    isMixLocation,
+    locationsEqual,
+    loadPersistedState,
+    savePersistedState
+} from './core/state.js';
+import {
+    escapeHtml,
+    showNotification,
+    initTooltips,
+    updateStatusBar,
+    updateToolbarState,
+    toggleInspectorDrawer,
+    setDrawerMode,
+    syncDrawerChrome,
+    registerInspectorRenderer,
+    registerPipCountProvider,
+    registerWindowStateProvider
+} from './core/ui.js';
+import {
+    initTaskManager,
+    registerTasksPipHost,
+    refreshTasksUi
+} from './core/task_manager.js';
+import {
+    initWindowManager,
+    getWindowLabel,
+    getAppWindowCount,
+    isClosingForTabTransfer,
+    syncWindowSummary
+} from './core/window_manager.js';
+import { transferDroppedPaths, dirnameOfPath, basenameOfPath, handleSwapLockedResult } from './explorer/operations.js';
+import { registerMediaViewers } from './viewers/media_viewer.js';
+import { registerAudioViewers, hasUnsavedAudioChanges } from './viewers/audio_viewer.js';
+import { registerTextHexViewers, hasUnsavedTextChanges } from './viewers/text_hex_viewer.js';
+import { registerVideoViewers } from './viewers/video_viewer.js';
+import { registerMixViewer } from './viewers/mix_viewer.js';
+import { registerShpViewer } from './viewers/shp_viewer.js';
+import { registerVxlViewers, hasUnsavedVplChanges } from './viewers/vxl_viewer.js';
+import { registerCsfViewer, hasUnsavedCsfChanges } from './viewers/csf_viewer.js';
+import { registerTmpViewer, hasUnsavedTmpChanges } from './viewers/tmp_viewer.js';
+import { registerMapViewer, hasUnsavedMapChanges } from './viewers/map_viewer.js';
+import { registerFntViewer } from './viewers/fnt_viewer.js';
+import { initPipManager, initPipHostWindow, getOpenPipCount, hasAnyDirtyPipWindow } from './viewers/pip_manager.js';
+import { findViewerForEntry } from './viewers/registry.js';
+import {
+    findPaneById,
+    resolveRowDropTargetLocation,
+    markMatchingPanesStale,
+    clearAllDragHighlights,
+    loadPaneLocation,
+    reloadPane,
+    renderInspectorSlot,
+    revealTargetInPane,
+    getInspectorEntryKey
+} from './explorer/pane.js';
+import {
+    onSearchBatch,
+    onSearchDone,
+    handleExternalDropOnSearch
+} from './explorer/search.js';
+import {
+    initTabs,
+    openNewExplorerTab,
+    closeTab,
+    serializeTabSnapshot,
+    serializeAllTabsSnapshot,
+    restoreTabSnapshots,
+    renderTabs,
+    renderActiveTabWorkspace,
+    scheduleTabSpringLoad,
+    cancelTabSpringLoad,
+    handleExternalDropOnTab
+} from './explorer/tabs.js';
+import {
+    initMenuHandlers,
+    renderProfilesQuickDropdown,
+    syncFileAssociationsMenuState
+} from './core/menu_handlers.js';
+import { initUpdateChecker } from './core/update_checker.js';
+
+let _mainSplashHidden = false;
+let _mainWindowRevealed = false;
+
+function _mainConfirmDiscardDialog(titleText, bodyText, confirmText) {
+    const host = document.getElementById('dialogsHost') || document.body;
+    return new Promise((resolve) => {
+        const dlg = document.createElement('dialog');
+        dlg.className = 'dialog-dark';
+        dlg.style.width = 'min(92vw, 430px)';
+        dlg.innerHTML = `
+            <div class="dialog-header">
+                <h3>${escapeHtml(titleText)}</h3>
+                <button type="button" class="dialog-close" data-act="cancel" aria-label="${escapeHtml(t('dlg_btn_cancel'))}">&times;</button>
+            </div>
+            <div class="dialog-body">
+                <div class="dialog-warning-box">${escapeHtml(bodyText)}</div>
+            </div>
+            <div class="dialog-footer">
+                <button type="button" class="btn btn-sm" data-act="cancel">${escapeHtml(t('dlg_btn_cancel'))}</button>
+                <button type="button" class="btn btn-sm btn-danger" data-act="discard">${escapeHtml(confirmText)}</button>
+            </div>
+        `;
+        let settled = false;
+        const finish = (confirmed) => {
+            if (settled) return;
+            settled = true;
+            try {
+                if (dlg.open) dlg.close();
+            } catch (_) {}
+            dlg.remove();
+            resolve(confirmed);
+        };
+        dlg.addEventListener('cancel', (ev) => {
+            ev.preventDefault();
+            finish(false);
+        });
+        dlg.addEventListener('click', (ev) => {
+            const actBtn = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
+            if (!actBtn) return;
+            finish(actBtn.getAttribute('data-act') === 'discard');
+        });
+        host.appendChild(dlg);
+        dlg.showModal();
+    });
+}
+
+function _mainConfirmDiscardDirtyPip(pipInfo) {
+    const name = (pipInfo && pipInfo.entry && pipInfo.entry.name)
+        || (pipInfo && pipInfo.fileName)
+        || (pipInfo && pipInfo.title)
+        || '';
+    return _mainConfirmDiscardDialog(
+        t('pip_discard_title'),
+        t('pip_discard_msg', { name }),
+        t('pip_discard_confirm')
+    );
+}
+
+async function _mainCanTransferTab(tabId) {
+    const closingWindow = state.tabs.length <= 1;
+    if (closingWindow) {
+        return _mainCanCloseWindowForMerge();
+    }
+    if (tabId === state.activeTabId && (hasUnsavedCsfChanges() || hasUnsavedTextChanges() || hasUnsavedTmpChanges() || hasUnsavedMapChanges() || hasUnsavedVplChanges() || hasUnsavedAudioChanges())) {
+        return _mainConfirmDiscardDialog(
+            t('win_discard_tab_title'),
+            t('win_discard_tab_msg'),
+            t('win_discard_confirm')
+        );
+    }
+    return true;
+}
+
+async function _mainCanCloseWindowForMerge() {
+    const isLastExplorer = getAppWindowCount() <= 1;
+    if (hasUnsavedCsfChanges() || hasUnsavedTextChanges() || hasUnsavedTmpChanges() || hasUnsavedMapChanges() || hasUnsavedVplChanges() || hasUnsavedAudioChanges() || (isLastExplorer && hasAnyDirtyPipWindow())) {
+        return _mainConfirmDiscardDialog(
+            t('win_discard_merge_title'),
+            t('win_discard_merge_msg'),
+            t('win_discard_confirm')
+        );
+    }
+    return true;
+}
+
+async function _mainResolveStartDir() {
+    let startDir = state.defaultDir;
+    if (state.lastDir) {
+        try {
+            const check = await api.inspect_path({ path: state.lastDir });
+            if (check && check.exists && check.isDir) {
+                startDir = check.canonicalPath || state.lastDir;
+            }
+        } catch (_) {}
+    }
+    return startDir;
+}
+
+function _mainNormalizePipHookTarget(firstArg, secondArg, thirdArg) {
+    if (firstArg && typeof firstArg === 'object' && 'location' in firstArg) {
+        return {
+            location: firstArg.location || null,
+            entry: firstArg.entry || null,
+            viewerId: firstArg.viewerId || firstArg.forcedViewerId || null,
+            paneId: firstArg.paneId || (firstArg.pane && firstArg.pane.id) || null
+        };
+    }
+    return {
+        location: firstArg || null,
+        entry: secondArg || null,
+        viewerId: typeof thirdArg === 'string' ? thirdArg : null,
+        paneId: null
+    };
+}
+
+function _mainHideSplash(immediate = false) {
+    if (_mainSplashHidden) return;
+    _mainSplashHidden = true;
+    const splash = document.getElementById('splashScreen');
+    if (!splash) return;
+    if (immediate) {
+        splash.remove();
+        return;
+    }
+    splash.classList.add('hidden');
+    setTimeout(() => {
+        if (splash.parentNode) splash.parentNode.removeChild(splash);
+    }, 850);
+}
+
+async function _mainRevealWindow() {
+    if (_mainWindowRevealed) return;
+    _mainWindowRevealed = true;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (isNativeApp()) {
+        try {
+            await api.show_main_window();
+        } catch (_) {}
+    }
+}
+
+function _mainIsTextInput(el) {
+    if (!el) return false;
+    const tag = (el.tagName || '').toLowerCase();
+    if (tag === 'textarea') return true;
+    if (tag === 'input') {
+        const t = (el.type || 'text').toLowerCase();
+        return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'].includes(t);
+    }
+    return !!el.isContentEditable;
+}
+
+function _mainIsSelectableContext(el) {
+    if (!el) return false;
+    const node = el.nodeType === 3 ? el.parentElement : el;
+    if (!node || !node.closest) return false;
+    return !!node.closest('.inspector-meta-val, .inspector-card-title, .audio-specs-val, .video-specs-val, .shp-viewer-specs-val, .vxl-viewer-specs-val, .hva-table, .hva-matrix-pre, .hva-matrix-grid, .vxl-diag-list, .vxl-audit-table, .dialog-path-pill, .upd-notes-box, .text-viewer-pre, .text-viewer-code, .ced-root, .ced-viewport, .ced-lines, .ced-line, .hex-viewer-pre, .hexed-insp-val, .csf-table, .csf-label-cell, .csf-val-cell, .csf-diff-table, .mix-viewer-table');
+}
+
+function _mainFilterCliPaths(args) {
+    if (!Array.isArray(args)) return [];
+    return args
+        .map((a) => (typeof a === 'string' ? a.trim().replace(/^"(.*)"$/, '$1') : ''))
+        .filter((a) => a.length > 0 && !a.startsWith('-'));
+}
+
+async function _mainValidateLocation(loc) {
+    if (!loc || typeof loc !== 'object') return null;
+    try {
+        if (loc.kind === 'dir') {
+            const p = typeof loc.path === 'string' ? loc.path.trim() : '';
+            if (!p) return null;
+            const info = await api.inspect_path({ path: p });
+            if (info && info.exists && info.isDir) {
+                return { kind: 'dir', path: info.canonicalPath || p };
+            }
+            return null;
+        }
+        if (loc.kind === 'mix') {
+            const rp = typeof loc.rootPath === 'string' ? loc.rootPath.trim() : '';
+            if (!rp) return null;
+            const info = await api.inspect_path({ path: rp });
+            if (info && info.exists && !info.isDir) {
+                const chain = Array.isArray(loc.nestedChain)
+                    ? loc.nestedChain.map((s) => ({ id: Number(s.id) >>> 0, name: String(s.name || '') }))
+                    : [];
+                return { kind: 'mix', rootPath: info.canonicalPath || rp, nestedChain: chain };
+            }
+            return null;
+        }
+        if (loc.kind === 'bag') {
+            const validParent = await _mainValidateLocation(loc.parent);
+            if (!validParent) return null;
+            const bagName = typeof loc.bagName === 'string' ? loc.bagName.trim() : '';
+            const idxName = typeof loc.idxName === 'string' ? loc.idxName.trim() : '';
+            if (!bagName && !idxName) return null;
+            const summary = await api.inspectBagSummary({
+                parent: validParent,
+                fileName: bagName || idxName
+            });
+            if (summary && summary.paired !== false) {
+                return {
+                    kind: 'bag',
+                    parent: validParent,
+                    bagName: summary.bagName || bagName,
+                    idxName: summary.idxName || idxName
+                };
+            }
+            return null;
+        }
+    } catch (err) {
+        console.warn('[main] inspect_path failed while restoring session location:', err);
+    }
+    return null;
+}
+
+async function _mainRestoreSavedSession() {
+    const sess = state.session;
+    const savedTabs = (sess && Array.isArray(sess.tabs)) ? sess.tabs.slice(0, 30) : [];
+    if (savedTabs.length === 0) return 0;
+
+    const restored = [];
+    let skipped = 0;
+
+    for (let i = 0; i < savedTabs.length; i++) {
+        const st = savedTabs[i];
+        if (!st || !st.leftLocation) {
+            skipped++;
+            continue;
+        }
+        const leftLoc = await _mainValidateLocation(st.leftLocation);
+        if (!leftLoc) {
+            skipped++;
+            continue;
+        }
+
+        const rightLoc = st.rightLocation ? await _mainValidateLocation(st.rightLocation) : null;
+        const tab = createExplorerTab(leftLoc);
+        const ratio = Number(st.splitRatio);
+        tab.splitRatio = (Number.isFinite(ratio) && ratio >= 0.15 && ratio <= 0.85) ? ratio : 0.5;
+
+        if (rightLoc) {
+            if (st.splitEnabled) {
+                tab.splitEnabled = true;
+                tab.rightPane = createPaneState(rightLoc);
+                tab.activePaneSide = Number(st.activePaneIndex) === 1 ? 'right' : 'left';
+            } else {
+                tab.splitEnabled = false;
+                tab.savedSplitPane = createPaneState(rightLoc);
+                tab.activePaneSide = 'left';
+            }
+        } else {
+            tab.splitEnabled = false;
+            tab.activePaneSide = 'left';
+        }
+
+        state.tabs.push(tab);
+        restored.push({ origIdx: i, tab });
+    }
+
+    if (restored.length === 0) {
+        if (skipped > 0) savePersistedState();
+        return 0;
+    }
+
+    const wantedOrig = Number.isInteger(sess.activeTabIndex) ? sess.activeTabIndex : 0;
+    let activeEntry = restored.find((r) => r.origIdx === wantedOrig);
+    if (!activeEntry) {
+        const clamped = Math.max(0, Math.min(restored.length - 1, wantedOrig));
+        activeEntry = restored[clamped];
+    }
+
+    state.activeTabId = activeEntry.tab.id;
+    renderTabs();
+    renderActiveTabWorkspace();
+
+    // Load active tab panes first for immediate responsiveness, then background tabs
+    const ordered = [activeEntry, ...restored.filter((r) => r !== activeEntry)];
+    for (let i = 0; i < ordered.length; i++) {
+        const tObj = ordered[i].tab;
+        if (tObj.leftPane && tObj.leftPane.location) {
+            await loadPaneLocation(tObj.leftPane, tObj.leftPane.location, { pushHistory: false, skipPersist: true });
+        }
+        if (tObj.splitEnabled && tObj.rightPane && tObj.rightPane.location) {
+            await loadPaneLocation(tObj.rightPane, tObj.rightPane.location, { pushHistory: false, skipPersist: true });
+        }
+    }
+
+    if (skipped > 0) {
+        savePersistedState();
+    }
+    return restored.length;
+}
+
+async function _mainOpenCliPaths(rawArgs) {
+    const paths = _mainFilterCliPaths(rawArgs);
+    if (paths.length === 0) return 0;
+
+    let opened = 0;
+    for (let i = 0; i < paths.length; i++) {
+        const raw = paths[i];
+        try {
+            const info = await api.inspect_path({ path: raw });
+            if (!info || !info.exists) continue;
+            if (info.isMix) {
+                await openNewExplorerTab(
+                    { kind: 'mix', rootPath: info.canonicalPath, nestedChain: [] },
+                    { activate: true }
+                );
+                opened++;
+            } else if (info.isDir) {
+                await openNewExplorerTab(
+                    { kind: 'dir', path: info.canonicalPath },
+                    { activate: true }
+                );
+                opened++;
+            } else if (/\.(bag|idx)$/i.test(info.canonicalPath || raw)) {
+                const parentDir = dirnameOfPath(info.canonicalPath);
+                const fileName = basenameOfPath(info.canonicalPath);
+                const summary = await api.inspectBagSummary({
+                    parent: { kind: 'dir', path: parentDir },
+                    fileName
+                });
+                if (summary) {
+                    await openNewExplorerTab(
+                        {
+                            kind: 'bag',
+                            parent: { kind: 'dir', path: parentDir },
+                            bagName: summary.bagName || fileName.replace(/\.idx$/i, '.bag'),
+                            idxName: summary.idxName || fileName.replace(/\.bag$/i, '.idx')
+                        },
+                        { activate: true }
+                    );
+                    opened++;
+                }
+            }
+        } catch (err) {
+            console.warn('[main] inspect_path failed for CLI arg:', raw, err);
+        }
+    }
+    return opened;
+}
+
+/* ==========================================================================
+   NATIVE TAURI v2 OS DRAG-DROP ROUTER (DPI-AWARE HIT-TESTING)
+   ========================================================================== */
+
+function _mainElementAtDropPosition(position) {
+    if (!position || typeof position.x !== 'number' || typeof position.y !== 'number') {
+        return null;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const cssX = position.x / dpr;
+    const cssY = position.y / dpr;
+
+    let el = document.elementFromPoint(cssX, cssY);
+    if (!el && dpr !== 1) {
+        el = document.elementFromPoint(position.x, position.y);
+    }
+    return el;
+}
+
+async function _mainHandleNativeDragDrop(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    const evType = payload.type;
+
+    if (evType === 'leave' || evType === 'cancel') {
+        clearAllDragHighlights();
+        cancelTabSpringLoad();
+        return;
+    }
+
+    const hitEl = _mainElementAtDropPosition(payload.position);
+
+    if (evType === 'enter' || evType === 'over') {
+        clearAllDragHighlights();
+
+        if (!hitEl) {
+            cancelTabSpringLoad();
+            return;
+        }
+
+        const tabEl = hitEl.closest ? hitEl.closest('.chrome-tab[data-tab-id]') : null;
+        if (tabEl) {
+            tabEl.classList.add('drag-file-over');
+            const tabId = tabEl.getAttribute('data-tab-id');
+            scheduleTabSpringLoad(tabId);
+            return;
+        }
+
+        cancelTabSpringLoad();
+
+        const searchTabEl = hitEl.closest ? hitEl.closest('.search-tab') : null;
+        if (searchTabEl) {
+            const scopeBar = searchTabEl.querySelector('.scope-chips-bar');
+            if (scopeBar) scopeBar.classList.add('drag-drop-target');
+            return;
+        }
+
+        const rowEl = hitEl.closest ? hitEl.closest('tr[data-drop-container="1"]') : null;
+        if (rowEl) {
+            rowEl.classList.add('row-drag-over');
+            return;
+        }
+
+        const paneEl = hitEl.closest ? hitEl.closest('.explorer-pane[data-pane-id]') : null;
+        if (paneEl) {
+            paneEl.classList.add('drag-drop-target');
+        }
+        return;
+    }
+
+    if (evType === 'drop') {
+        clearAllDragHighlights();
+        cancelTabSpringLoad();
+
+        const paths = Array.isArray(payload.paths) ? payload.paths : [];
+        if (paths.length === 0) return;
+
+        // Dropped onto a tab pill in #tabBar
+        const tabEl = hitEl && hitEl.closest ? hitEl.closest('.chrome-tab[data-tab-id]') : null;
+        if (tabEl) {
+            const tabId = tabEl.getAttribute('data-tab-id');
+            await handleExternalDropOnTab(tabId, paths);
+            return;
+        }
+
+        // Dropped onto Search Tab (Scope Chips Bar or results area)
+        const searchTabEl = hitEl && hitEl.closest ? hitEl.closest('.search-tab') : null;
+        if (searchTabEl) {
+            const activeTab = getActiveTab();
+            if (activeTab && activeTab.kind === 'search') {
+                await handleExternalDropOnSearch(paths, activeTab);
+                return;
+            }
+        }
+
+        // Dropped onto a subfolder or MIX row inside an ExplorerPane
+        const paneEl = hitEl && hitEl.closest ? hitEl.closest('.explorer-pane[data-pane-id]') : null;
+        if (paneEl) {
+            const paneId = paneEl.getAttribute('data-pane-id');
+            const pane = findPaneById(paneId);
+            if (pane) {
+                const rowEl = hitEl.closest ? hitEl.closest('tr[data-drop-container="1"]') : null;
+                const rowTargetLoc = rowEl ? resolveRowDropTargetLocation(pane, rowEl) : null;
+                await transferDroppedPaths(paths, pane, rowTargetLoc);
+                return;
+            }
+        }
+
+        // Dropped on top bar / empty chrome: open dropped MIXes or folders in new tabs
+        const opened = await _mainOpenCliPaths(paths);
+        if (opened === 0) {
+            const activePane = getActivePane();
+            if (activePane && activePane.location) {
+                await transferDroppedPaths(paths, activePane);
+            }
+        }
+    }
+}
+
+/* ==========================================================================
+   MAIN BOOTSTRAP SEQUENCE
+   ========================================================================== */
+
+async function _mainBootstrap() {
+    // Allow early dismiss of splash screen on click
+    const splashEl = document.getElementById('splashScreen');
+    if (splashEl) {
+        splashEl.addEventListener('click', () => _mainHideSplash(false));
+    }
+
+    // Suppress native browser right-click menu outside editable text fields & selected inspector/dialog text
+    window.addEventListener('contextmenu', (e) => {
+        if (_mainIsTextInput(e.target)) return;
+        const selText = window.getSelection ? window.getSelection().toString() : '';
+        if (selText.length > 0 && _mainIsSelectableContext(e.target)) return;
+        e.preventDefault();
+    });
+
+    // Prevent WebView2 from navigating to dropped files when dragging outside drop zones
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => e.preventDefault());
+
+    // Load persistent Advanced-MIX-Editor.ini configuration and initialize i18n before revealing window
+    await loadPersistedState();
+    initLanguageSelector();
+
+    // Register pluggable format viewers (shared by explorer inspector and native OS PiP host windows)
+    registerMediaViewers();
+    registerAudioViewers();
+    registerTextHexViewers();
+    registerVideoViewers();
+    registerMixViewer();
+    registerShpViewer();
+    registerVxlViewers();
+    registerCsfViewer();
+    registerTmpViewer();
+    registerMapViewer();
+    registerFntViewer();
+    registerTasksPipHost();
+
+    // Query initial OS paths, drives, CLI arguments, and any queued window bootstrap early
+    let initInfo = null;
+    let initPathsErr = null;
+    let windowBootstrap = null;
+    if (isNativeApp()) {
+        try {
+            const [pathsRes, bootRes] = await Promise.all([
+                api.get_initial_paths(),
+                api.takeWindowBootstrap().catch(() => null)
+            ]);
+            initInfo = pathsRes;
+            windowBootstrap = (bootRes && typeof bootRes === 'object') ? bootRes : null;
+        } catch (err) {
+            initPathsErr = err;
+            console.error('[main] Startup error:', err);
+        }
+    }
+
+    // Boot dedicated native OS floating PiP host window without initializing explorer shell or session persistence
+    const currentWinLabel = getCurrentWindowLabel();
+    const isPipHost = (windowBootstrap && windowBootstrap.kind === 'pip') || currentWinLabel.startsWith('pip-');
+    if (isPipHost) {
+        _mainHideSplash(true);
+        if (initInfo) {
+            state.drives = Array.isArray(initInfo.drives) ? initInfo.drives : [];
+            state.defaultDir = initInfo.defaultDir ? initInfo.defaultDir : (state.drives[0] || '');
+        }
+        initTooltips();
+        await initPipHostWindow(windowBootstrap);
+        return;
+    }
+
+    // Re-render all dynamic UI live whenever the user switches language
+    window.addEventListener('languagechange', () => {
+        syncMenuShortcuts();
+        renderTabs();
+        renderActiveTabWorkspace();
+        renderProfilesQuickDropdown();
+        updateStatusBar();
+        updateToolbarState();
+        syncDrawerChrome();
+        renderInspectorSlot(getActivePane(), true);
+        refreshTasksUi({ broadcast: true });
+        syncWindowSummary();
+    });
+
+    // Initialize explorer UI subsystems and interactive inspector slot renderer
+    registerInspectorRenderer(renderInspectorSlot);
+    registerPipCountProvider(getOpenPipCount);
+    registerWindowStateProvider(() => ({
+        tabCount: state.tabs.length,
+        windowCount: getAppWindowCount()
+    }));
+    initPipManager({
+        onRevealTarget: async (firstArg, secondArg, thirdArg) => {
+            const target = _mainNormalizePipHookTarget(firstArg, secondArg, thirdArg);
+            if (!target.location) return;
+            const preferredPane = target.paneId ? findPaneById(target.paneId) : getActivePane();
+            await revealTargetInPane(preferredPane, target.location, target.entry);
+        },
+        onDockReturn: async (firstArg, secondArg, thirdArg) => {
+            const target = _mainNormalizePipHookTarget(firstArg, secondArg, thirdArg);
+            if (target.viewerId === 'tasks') {
+                setDrawerMode('tasks', { open: true });
+                refreshTasksUi({ broadcast: false });
+                return;
+            }
+            toggleInspectorDrawer(true);
+            let targetPane = target.paneId ? findPaneById(target.paneId) : getActivePane();
+            if (target.location) {
+                const revealed = await revealTargetInPane(targetPane, target.location, target.entry);
+                if (revealed) targetPane = revealed;
+            }
+            if (targetPane && target.entry && target.viewerId) {
+                const entryKey = getInspectorEntryKey(targetPane, target.entry);
+                const autoViewer = findViewerForEntry(target.entry, targetPane);
+                if (!autoViewer || autoViewer.id !== target.viewerId) {
+                    if (entryKey) {
+                        state.inspectorViewerOverride = { key: entryKey, viewerId: target.viewerId };
+                    }
+                } else if (state.inspectorViewerOverride && state.inspectorViewerOverride.key === entryKey) {
+                    state.inspectorViewerOverride = null;
+                }
+            }
+            renderInspectorSlot(targetPane || getActivePane(), true);
+        },
+        onCountChange: () => {
+            updateToolbarState();
+            const activePane = getActivePane();
+            if (activePane) {
+                renderInspectorSlot(activePane, false);
+            }
+            refreshTasksUi({ broadcast: false });
+        },
+        confirmDiscardDirty: _mainConfirmDiscardDirtyPip
+    });
+    initTooltips();
+    initTabs();
+    initMenuHandlers();
+    initTaskManager({
+        onReloadMatchingPanes: async (destLocation, selectName = null) => {
+            if (!destLocation) return;
+            const tab = getActiveTab();
+            if (!tab || tab.kind !== 'explorer') return;
+            const panes = [tab.leftPane, tab.splitEnabled ? tab.rightPane : null].filter(Boolean);
+            for (let i = 0; i < panes.length; i++) {
+                if (panes[i].location && locationsEqual(panes[i].location, destLocation)) {
+                    await reloadPane(panes[i], { selectName });
+                }
+            }
+        },
+        onNavigateToDest: async (destLocation, selectName = null) => {
+            if (!destLocation) return;
+            const entry = selectName ? { name: selectName } : null;
+            await revealTargetInPane(getActivePane(), destLocation, entry);
+        },
+        onHandleSwapLocked: async (res, sourcePaneId = null) => {
+            const pane = (sourcePaneId ? findPaneById(sourcePaneId) : null) || getActivePane();
+            return await handleSwapLockedResult(res, pane);
+        },
+        onResolveDestGeneration: (destLocation, sourcePaneId = null) => {
+            if (!destLocation || !isMixLocation(destLocation)) return null;
+            const preferred = sourcePaneId ? findPaneById(sourcePaneId) : null;
+            if (preferred && preferred.location && locationsEqual(preferred.location, destLocation)) {
+                return typeof preferred.generation === 'number'
+                    ? preferred.generation
+                    : (typeof preferred.mixGeneration === 'number' ? preferred.mixGeneration : null);
+            }
+            for (let i = 0; i < state.tabs.length; i++) {
+                const tObj = state.tabs[i];
+                if (!tObj || tObj.kind !== 'explorer') continue;
+                const panes = [tObj.leftPane, tObj.splitEnabled ? tObj.rightPane : null].filter(Boolean);
+                for (let p = 0; p < panes.length; p++) {
+                    if (panes[p].location && locationsEqual(panes[p].location, destLocation)) {
+                        return typeof panes[p].generation === 'number'
+                            ? panes[p].generation
+                            : (typeof panes[p].mixGeneration === 'number' ? panes[p].mixGeneration : null);
+                    }
+                }
+            }
+            return null;
+        }
+    });
+    renderProfilesQuickDropdown();
+
+    if (state.prefs.showInspector !== false) {
+        toggleInspectorDrawer(true, { skipSave: true });
+    }
+
+    if (!isNativeApp()) {
+        _mainHideSplash(true);
+        showNotification(t('main_desktop_required'), 'warning', 0);
+        updateStatusBar();
+        updateToolbarState();
+        return;
+    }
+
+    const isSecondaryBootstrap = !!windowBootstrap;
+    const hasCliPaths = _mainFilterCliPaths(initInfo && initInfo.cliArgs).length > 0;
+    if (state.prefs.showSplash === false || hasCliPaths || isSecondaryBootstrap) {
+        _mainHideSplash(true);
+    }
+
+    // Wait two frames so WebView2 paints either the localized splash or clean workspace, then reveal window
+    await _mainRevealWindow();
+    const splashVisibleAt = performance.now();
+
+    // Bind Tauri backend event listeners and multi-window coordination hooks
+    await Promise.all([
+        listenEvent('ame://location-stale', (payload) => {
+            if (!payload || !payload.rootKey) return;
+            markMatchingPanesStale(payload.rootKey, payload.sourcePaneId || null, payload.reason || 'externalChange');
+            renderTabs();
+        }),
+        listenEvent('ame://search-batch', (payload) => {
+            onSearchBatch(payload);
+        }),
+        listenEvent('ame://search-done', (payload) => {
+            onSearchDone(payload);
+        }),
+        listenWindowEvent('single-instance', (args) => {
+            _mainOpenCliPaths(args).catch((err) => {
+                console.warn('[main] single-instance event error:', err);
+            });
+        }),
+        listenDragDrop((payload) => {
+            _mainHandleNativeDragDrop(payload).catch((err) => {
+                console.warn('[main] native drag-drop error:', err);
+            });
+        }),
+        initWindowManager({
+            serializeTab: (tabOrId) => {
+                const tObj = typeof tabOrId === 'string'
+                    ? state.tabs.find((x) => x.id === tabOrId)
+                    : tabOrId;
+                return tObj ? serializeTabSnapshot(tObj) : null;
+            },
+            serializeAllTabs: () => serializeAllTabsSnapshot(),
+            onReceiveTabs: async (tabs, activate = true) => {
+                if (!Array.isArray(tabs) || tabs.length === 0) return 0;
+                const result = await restoreTabSnapshots(tabs, { activateLast: !!activate });
+                updateStatusBar();
+                updateToolbarState();
+                renderInspectorSlot(getActivePane());
+                syncWindowSummary();
+                return result;
+            },
+            onRemoveTabAfterTransfer: async (tabId) => {
+                const exists = state.tabs.some((x) => x.id === tabId);
+                if (!exists) return;
+                if (state.tabs.length > 1) {
+                    const prevClosed = state.closedTabs.slice();
+                    await closeTab(tabId);
+                    state.closedTabs = prevClosed;
+                }
+                updateStatusBar();
+                updateToolbarState();
+                syncWindowSummary();
+            },
+            canTransferTab: (tabId) => _mainCanTransferTab(tabId),
+            canCloseForMerge: () => _mainCanCloseWindowForMerge(),
+            onWindowCountChange: () => {
+                updateToolbarState();
+            }
+        })
+    ]);
+
+    // Flush pending session/config edits before closing, skipping transfer closures and non-sole secondary windows
+    window.addEventListener('beforeunload', () => {
+        if (isClosingForTabTransfer()) return;
+        const isPrimary = getWindowLabel() === 'main' || getAppWindowCount() <= 1;
+        if (!isPrimary) return;
+        savePersistedState(true);
+    });
+
+    // Hydrate secondary window bootstrap payload, or run standard primary startup sequence
+    try {
+        if (initPathsErr) {
+            throw initPathsErr;
+        }
+        state.drives = Array.isArray(initInfo && initInfo.drives) ? initInfo.drives : [];
+        state.defaultDir = (initInfo && initInfo.defaultDir) ? initInfo.defaultDir : (state.drives[0] || '');
+
+        if (windowBootstrap && windowBootstrap.kind === 'tabs' && Array.isArray(windowBootstrap.tabs) && windowBootstrap.tabs.length > 0) {
+            const activateIndex = Number.isInteger(windowBootstrap.activateIndex) ? windowBootstrap.activateIndex : 0;
+            await restoreTabSnapshots(windowBootstrap.tabs, { activateIndex, skipPersist: true });
+            if (state.tabs.length === 0) {
+                await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipSave: true });
+            }
+        } else if (windowBootstrap && windowBootstrap.kind === 'blank') {
+            await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipSave: true });
+        } else if (windowBootstrap && windowBootstrap.kind === 'cli') {
+            const bootOpened = await _mainOpenCliPaths(windowBootstrap.cliArgs);
+            if (bootOpened === 0) {
+                await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipSave: true });
+            }
+        } else {
+            const restoredCount = await _mainRestoreSavedSession();
+            const cliOpened = await _mainOpenCliPaths(initInfo && initInfo.cliArgs);
+            if (cliOpened > 0) {
+                _mainHideSplash(true);
+            } else if (restoredCount === 0) {
+                await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true });
+            }
+        }
+    } catch (err) {
+        console.error('[main] Startup error:', err);
+        showNotification(err && err.message ? err.message : t('main_startup_error'), 'error', 6000);
+    }
+
+    // Sync file association status, window title summary, and inspector slot
+    syncFileAssociationsMenuState();
+    syncWindowSummary();
+    updateStatusBar();
+    updateToolbarState();
+    renderInspectorSlot(getActivePane());
+
+    // Keep splash visible for a full 1.5s from window reveal before fading out smoothly
+    if (!_mainSplashHidden && state.prefs.showSplash !== false) {
+        const remaining = Math.max(0, 1500 - (performance.now() - splashVisibleAt));
+        setTimeout(() => _mainHideSplash(false), remaining);
+    } else {
+        _mainHideSplash(true);
+    }
+
+    if (!isSecondaryBootstrap) {
+        initUpdateChecker();
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+        _mainBootstrap().catch((err) => {
+            console.error('[main] Unhandled bootstrap error:', err);
+            _mainHideSplash(true);
+            if (isNativeApp()) api.show_main_window().catch(() => {});
+        });
+    });
+} else {
+    _mainBootstrap().catch((err) => {
+        console.error('[main] Unhandled bootstrap error:', err);
+        _mainHideSplash(true);
+        if (isNativeApp()) api.show_main_window().catch(() => {});
+    });
+}

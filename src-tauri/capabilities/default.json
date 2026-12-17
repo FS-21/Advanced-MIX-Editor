@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default desktop capability for Advanced MIX Editor",
+  "windows": ["main", "win-*", "pip-*"],
+  "permissions": [
+    "core:default"
+  ]
+}

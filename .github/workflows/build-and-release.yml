@@ -81,6 +81,7 @@ jobs:
             echo "ERROR: Windows release executable not found!"
             exit 1
           fi
+          python -c "import zipfile; z = zipfile.ZipFile('desktop-dist/Advanced-MIX-Editor-windows-x64.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9); z.write('desktop-dist/Advanced-MIX-Editor.exe', 'Advanced-MIX-Editor.exe'); z.close()"
         elif [ "${{ matrix.platform }}" == "macos-latest" ]; then
           find src-tauri/target/release/bundle/dmg -name "*.dmg" -exec cp {} desktop-dist/ \; 2>/dev/null || true
           if [ -z "$(ls -A desktop-dist 2>/dev/null)" ]; then

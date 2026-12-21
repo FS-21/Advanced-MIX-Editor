@@ -1,12 +1,13 @@
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
-use crate::config::{load_config, save_config, AppConfig};
+use crate::config::{load_config, save_config_guarded, AppConfig};
 use crate::error::AmeResult;
-use crate::state::{strip_verbatim_prefix, AppState};
+use crate::state::{is_pip_window_label, strip_verbatim_prefix, AppState};
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::fs;
@@ -198,27 +199,69 @@ pub fn check_file_associations() -> AmeResult<bool> {
     }
 }
 
-#[tauri::command]
-pub fn load_app_config() -> AmeResult<AppConfig> {
-    Ok(load_config())
+const EVENT_CONFIG_CHANGED: &str = "ame:config-changed";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigChangedEvent {
+    source_label: String,
+    revision: u64,
+    config: AppConfig,
 }
 
 #[tauri::command]
-pub fn save_app_config(state: State<'_, AppState>, mut config: AppConfig) -> AmeResult<AppConfig> {
+pub fn load_app_config(state: State<'_, AppState>) -> AmeResult<AppConfig> {
+    let mut cfg = load_config();
+    cfg.revision = state.config_revision.load(Ordering::SeqCst).max(1);
+    Ok(cfg)
+}
+
+#[tauri::command]
+pub fn save_app_config(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut config: AppConfig,
+) -> AmeResult<AppConfig> {
+    let source_label = window.label().to_string();
+    if is_pip_window_label(&source_label) {
+        return load_app_config(state);
+    }
+
+    let preserve_session =
+        source_label != "main" && crate::commands::windows::explorer_window_count(&app, None) > 1;
+
     if config.window.is_none() {
         config.window = state
             .window_geometry
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-    } else {
+    } else if !preserve_session {
         let mut guard = state
             .window_geometry
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         *guard = config.window.clone();
     }
-    save_config(config)
+
+    let (saved, wrote_to_disk) =
+        save_config_guarded(config, &state.config_revision, preserve_session)?;
+
+    if wrote_to_disk {
+        let payload = ConfigChangedEvent {
+            source_label: source_label.clone(),
+            revision: saved.revision,
+            config: saved.clone(),
+        };
+        for target_label in app.webview_windows().keys() {
+            if target_label.as_str() != source_label.as_str() && !is_pip_window_label(target_label) {
+                let _ = app.emit_to(target_label.as_str(), EVENT_CONFIG_CHANGED, payload.clone());
+            }
+        }
+    }
+
+    Ok(saved)
 }
 
 #[allow(dead_code)]

@@ -74,9 +74,10 @@ export function _dlgMountDialog({ title, titleI18nKey = '', headerClass = '', di
     return dialog;
 }
 
-export function _dlgRunModal(dialog, cancelValue, setupFn) {
+export function _dlgRunModal(dialog, cancelValue, setupFn, opts = {}) {
     return new Promise((resolve) => {
         let settled = false;
+        const beforeCancel = opts && typeof opts.beforeCancel === 'function' ? opts.beforeCancel : null;
         const finish = (value) => {
             if (settled) return;
             settled = true;
@@ -89,16 +90,24 @@ export function _dlgRunModal(dialog, cancelValue, setupFn) {
             resolve(value);
         };
 
+        const handleCancel = () => {
+            if (beforeCancel) {
+                beforeCancel(finish);
+            } else {
+                finish(cancelValue);
+            }
+        };
+
         const closeBtn = dialog.querySelector('[data-dlg-close]');
         if (closeBtn) {
-            closeBtn.addEventListener('click', () => finish(cancelValue));
+            closeBtn.addEventListener('click', handleCancel);
         }
 
         dialog.addEventListener('cancel', (e) => {
             e.preventDefault();
             if (dialog.dataset.hkRecording === '1') return;
             if (_dlgClosePalettePopovers(dialog, true)) return;
-            finish(cancelValue);
+            handleCancel();
         });
 
         setupFn(finish);

@@ -3,7 +3,7 @@
  */
 
 import { api, isNativeApp, getCurrentWindowLabel, listenEvent, listenWindowEvent, listenDragDrop } from './core/native_bridge.js';
-import { t, initLanguageSelector } from './i18n/index.js';
+import { t, initLanguageSelector, syncLanguageFromState } from './i18n/index.js';
 import { syncMenuShortcuts } from './core/hotkeys.js';
 import {
     state,
@@ -14,6 +14,7 @@ import {
     isMixLocation,
     locationsEqual,
     loadPersistedState,
+    applyExternalConfigUpdate,
     savePersistedState
 } from './core/state.js';
 import {
@@ -62,6 +63,7 @@ import {
     clearAllDragHighlights,
     loadPaneLocation,
     reloadPane,
+    refreshActivePanesDom,
     renderInspectorSlot,
     revealTargetInPane,
     getInspectorEntryKey
@@ -385,7 +387,8 @@ async function _mainRestoreSavedSession() {
     return restored.length;
 }
 
-async function _mainOpenCliPaths(rawArgs) {
+async function _mainOpenCliPaths(rawArgs, opts = {}) {
+    const skipPersist = Boolean(opts && opts.skipPersist);
     const paths = _mainFilterCliPaths(rawArgs);
     if (paths.length === 0) return 0;
 
@@ -398,13 +401,13 @@ async function _mainOpenCliPaths(rawArgs) {
             if (info.isMix) {
                 await openNewExplorerTab(
                     { kind: 'mix', rootPath: info.canonicalPath, nestedChain: [] },
-                    { activate: true }
+                    { activate: true, skipPersist }
                 );
                 opened++;
             } else if (info.isDir) {
                 await openNewExplorerTab(
                     { kind: 'dir', path: info.canonicalPath },
-                    { activate: true }
+                    { activate: true, skipPersist }
                 );
                 opened++;
             } else if (/\.(bag|idx)$/i.test(info.canonicalPath || raw)) {
@@ -422,7 +425,7 @@ async function _mainOpenCliPaths(rawArgs) {
                             bagName: summary.bagName || fileName.replace(/\.idx$/i, '.bag'),
                             idxName: summary.idxName || fileName.replace(/\.bag$/i, '.idx')
                         },
-                        { activate: true }
+                        { activate: true, skipPersist }
                     );
                     opened++;
                 }
@@ -432,6 +435,19 @@ async function _mainOpenCliPaths(rawArgs) {
         }
     }
     return opened;
+}
+
+function _mainApplyExternalConfigUiSync(syncResult) {
+    if (!syncResult) return;
+    if (syncResult.languageChanged) {
+        syncLanguageFromState();
+        return;
+    }
+    renderProfilesQuickDropdown();
+    syncMenuShortcuts();
+    refreshActivePanesDom();
+    updateStatusBar();
+    updateToolbarState();
 }
 
 /* ==========================================================================
@@ -778,6 +794,18 @@ async function _mainBootstrap() {
                 console.warn('[main] single-instance event error:', err);
             });
         }),
+        listenWindowEvent('ame:config-changed', (payload) => {
+            if (!payload || typeof payload !== 'object' || !payload.config) return;
+            if (payload.sourceLabel && payload.sourceLabel === getWindowLabel()) return;
+            const res = applyExternalConfigUpdate(payload.config);
+            if (res && res.applied) {
+                if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+                    window.dispatchEvent(new CustomEvent('ame:external-config-applied', { detail: res }));
+                } else {
+                    _mainApplyExternalConfigUiSync(res);
+                }
+            }
+        }),
         listenDragDrop((payload) => {
             _mainHandleNativeDragDrop(payload).catch((err) => {
                 console.warn('[main] native drag-drop error:', err);
@@ -820,6 +848,10 @@ async function _mainBootstrap() {
         })
     ]);
 
+    window.addEventListener('ame:external-config-applied', (ev) => {
+        _mainApplyExternalConfigUiSync(ev && ev.detail ? ev.detail : {});
+    });
+
     // Flush pending session/config edits before closing, skipping transfer closures and non-sole secondary windows
     window.addEventListener('beforeunload', () => {
         if (isClosingForTabTransfer()) return;
@@ -840,14 +872,14 @@ async function _mainBootstrap() {
             const activateIndex = Number.isInteger(windowBootstrap.activateIndex) ? windowBootstrap.activateIndex : 0;
             await restoreTabSnapshots(windowBootstrap.tabs, { activateIndex, skipPersist: true });
             if (state.tabs.length === 0) {
-                await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipSave: true });
+                await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipPersist: true });
             }
         } else if (windowBootstrap && windowBootstrap.kind === 'blank') {
-            await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipSave: true });
+            await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipPersist: true });
         } else if (windowBootstrap && windowBootstrap.kind === 'cli') {
-            const bootOpened = await _mainOpenCliPaths(windowBootstrap.cliArgs);
+            const bootOpened = await _mainOpenCliPaths(windowBootstrap.cliArgs, { skipPersist: true });
             if (bootOpened === 0) {
-                await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipSave: true });
+                await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipPersist: true });
             }
         } else {
             const restoredCount = await _mainRestoreSavedSession();

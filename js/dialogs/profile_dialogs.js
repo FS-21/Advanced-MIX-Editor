@@ -208,9 +208,38 @@ function _dlgGameBadge(gameId) {
     return '';
 }
 
+function _dlgConfirmUnsavedProfiles(hasForm, detectedCount) {
+    let msg = '';
+    if (hasForm && detectedCount > 0) {
+        msg = t('dlg_prof_unsaved_both_msg', { count: detectedCount });
+    } else if (detectedCount > 0) {
+        msg = t('dlg_prof_unsaved_detect_msg', { count: detectedCount });
+    } else {
+        msg = t('dlg_prof_unsaved_form_msg');
+    }
+
+    const confirmDlg = _dlgMountDialog({
+        title: t('dlg_prof_unsaved_title'),
+        bodyHtml: `<div class="dialog-warning-box">${escapeHtml(msg)}</div>`,
+        footerHtml: `
+            <button type="button" class="btn btn-sm btn-cancel dialog-footer-spacer" id="dlgProfUnsavedCancel">${escapeHtml(t('dlg_btn_cancel'))}</button>
+            <button type="button" class="btn btn-sm btn-danger" id="dlgProfUnsavedDiscard">${escapeHtml(t('dlg_prof_unsaved_discard'))}</button>
+            <button type="button" class="btn btn-sm btn-accent" id="dlgProfUnsavedSave">${escapeHtml(t('dlg_prof_unsaved_save'))}</button>
+        `
+    });
+
+    return _dlgRunModal(confirmDlg, 'cancel', (finishConfirm) => {
+        confirmDlg.querySelector('#dlgProfUnsavedCancel').addEventListener('click', () => finishConfirm('cancel'));
+        confirmDlg.querySelector('#dlgProfUnsavedDiscard').addEventListener('click', () => finishConfirm('discard'));
+        confirmDlg.querySelector('#dlgProfUnsavedSave').addEventListener('click', () => finishConfirm('save'));
+    });
+}
+
 export function showGameProfilesDialog() {
     let changed = false;
     let editingId = null;
+    let detectedCandidates = [];
+    let closingPromptOpen = false;
 
     const profileGames = [
         { id: 'other', label: t('dlg_prof_game_generic') },
@@ -273,6 +302,8 @@ export function showGameProfilesDialog() {
             <button type="button" class="btn btn-accent" id="dlgBtnDone">${escapeHtml(t('dlg_btn_close'))}</button>
         `
     });
+
+    let requestCloseFn = null;
 
     return _dlgRunModal(dialog, false, (finish) => {
         const listEl = dialog.querySelector('#dlgProfList');
@@ -381,41 +412,25 @@ export function showGameProfilesDialog() {
             });
         };
 
-        browseBtn.addEventListener('click', async () => {
-            try {
-                const picked = await api.pick_folder({ defaultDir: pathInput.value.trim() || state.lastDir || null });
-                if (picked) {
-                    pathInput.value = picked;
-                    if (!nameInput.value.trim()) {
-                        const parts = picked.replace(/[\\/]+$/, '').split(/[\\/]/);
-                        nameInput.value = parts[parts.length - 1] || '';
-                    }
-                    errEl.textContent = '';
-                }
-            } catch (err) {
-                errEl.textContent = err && err.message ? err.message : t('dlg_prof_err_picker');
-            }
-        });
-
-        saveBtn.addEventListener('click', () => {
+        const commitFormEntry = () => {
             const name = nameInput.value.trim();
             const path = pathInput.value.trim();
             if (!name) {
                 errEl.textContent = t('dlg_prof_err_name');
                 nameInput.focus();
-                return;
+                return false;
             }
             if (!path) {
                 errEl.textContent = t('dlg_prof_err_path');
                 pathInput.focus();
-                return;
+                return false;
             }
 
             const normNew = normalizePathKey(path);
             const dup = state.gameProfiles.find((p) => p.id !== editingId && normalizePathKey(p.path) === normNew);
             if (dup) {
                 errEl.textContent = t('dlg_prof_err_dup', { name: dup.name });
-                return;
+                return false;
             }
 
             if (editingId) {
@@ -442,12 +457,132 @@ export function showGameProfilesDialog() {
             changed = true;
             savePersistedState(true);
             resetForm();
+            return true;
+        };
+
+        const importCheckedCandidates = () => {
+            if (detectedWrap.style.display === 'none' || detectedCandidates.length === 0) return 0;
+            let imported = 0;
+            const seen = new Set(state.gameProfiles.map((p) => normalizePathKey(p.path)));
+            detectedWrap.querySelectorAll('input[data-cand-idx]:checked').forEach((chk) => {
+                const c = detectedCandidates[Number(chk.getAttribute('data-cand-idx'))];
+                if (!c || !c.path) return;
+                const k = normalizePathKey(c.path);
+                if (seen.has(k)) return;
+                seen.add(k);
+                state.gameProfiles.push({
+                    id: `prof_${Date.now().toString(36)}_${imported}_${Math.random().toString(36).slice(2, 5)}`,
+                    name: String(c.name || t('dlg_prof_default_game_name')),
+                    path: String(c.path),
+                    game: String(c.game || 'other').toLowerCase(),
+                    isMod: false,
+                    source: 'detected',
+                    favorite: false
+                });
+                imported++;
+            });
+            if (imported > 0) {
+                changed = true;
+                savePersistedState(true);
+                renderList();
+            }
+            detectedCandidates = [];
+            detectedWrap.style.display = 'none';
+            return imported;
+        };
+
+        const hasPendingFormChanges = () => {
+            const nameVal = nameInput.value.trim();
+            const pathVal = pathInput.value.trim();
+            if (!editingId) {
+                return nameVal.length > 0 || pathVal.length > 0;
+            }
+            const orig = state.gameProfiles.find((p) => p.id === editingId);
+            if (!orig) {
+                return nameVal.length > 0 || pathVal.length > 0;
+            }
+            return nameVal !== String(orig.name || '')
+                || pathVal !== String(orig.path || '')
+                || gameSel.value !== String(orig.game || 'other')
+                || isModChk.checked !== !!orig.isMod
+                || favChk.checked !== !!orig.favorite;
+        };
+
+        const getCheckedDetectedCount = () => {
+            if (detectedWrap.style.display === 'none' || detectedCandidates.length === 0) return 0;
+            return detectedWrap.querySelectorAll('input[data-cand-idx]:checked').length;
+        };
+
+        requestCloseFn = async () => {
+            if (closingPromptOpen) return;
+            const hasForm = hasPendingFormChanges();
+            const detectedCount = getCheckedDetectedCount();
+            if (!hasForm && detectedCount === 0) {
+                finish(changed);
+                return;
+            }
+            closingPromptOpen = true;
+            let choice = 'cancel';
+            try {
+                choice = await _dlgConfirmUnsavedProfiles(hasForm, detectedCount);
+            } finally {
+                closingPromptOpen = false;
+            }
+            if (choice === 'discard') {
+                finish(changed);
+                return;
+            }
+            if (choice === 'save') {
+                if (detectedCount > 0) {
+                    importCheckedCandidates();
+                }
+                if (hasForm && !commitFormEntry()) {
+                    return;
+                }
+                finish(changed);
+            }
+        };
+
+        const onExternalConfigSync = () => {
+            renderList();
+        };
+        window.addEventListener('ame:external-config-applied', onExternalConfigSync);
+        dialog.addEventListener('close', () => {
+            window.removeEventListener('ame:external-config-applied', onExternalConfigSync);
         });
+
+        browseBtn.addEventListener('click', async () => {
+            try {
+                const picked = await api.pick_folder({ defaultDir: pathInput.value.trim() || state.lastDir || null });
+                if (picked) {
+                    pathInput.value = picked;
+                    if (!nameInput.value.trim()) {
+                        const parts = picked.replace(/[\\/]+$/, '').split(/[\\/]/);
+                        nameInput.value = parts[parts.length - 1] || '';
+                    }
+                    errEl.textContent = '';
+                }
+            } catch (err) {
+                errEl.textContent = err && err.message ? err.message : t('dlg_prof_err_picker');
+            }
+        });
+
+        const onFieldKeyDown = (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                commitFormEntry();
+            }
+        };
+        nameInput.addEventListener('keydown', onFieldKeyDown);
+        pathInput.addEventListener('keydown', onFieldKeyDown);
+
+        saveBtn.addEventListener('click', commitFormEntry);
 
         cancelEditBtn.addEventListener('click', resetForm);
 
         detectBtn.addEventListener('click', async () => {
             detectBtn.disabled = true;
+            detectedCandidates = [];
             detectedWrap.style.display = 'flex';
             detectedWrap.innerHTML = `<div class="profile-form-title">${escapeHtml(t('dlg_prof_detect_searching'))}</div>`;
             try {
@@ -456,6 +591,7 @@ export function showGameProfilesDialog() {
                 const candidates = Array.isArray(found)
                     ? found.filter((c) => c && c.path && !existingKeys.has(normalizePathKey(c.path)))
                     : [];
+                detectedCandidates = candidates;
 
                 if (candidates.length === 0) {
                     detectedWrap.innerHTML = `
@@ -489,45 +625,29 @@ export function showGameProfilesDialog() {
                 refreshTooltips(detectedWrap);
 
                 detectedWrap.querySelector('#dlgCandClose').addEventListener('click', () => {
+                    detectedCandidates = [];
                     detectedWrap.style.display = 'none';
                 });
 
                 detectedWrap.querySelector('#dlgCandImport').addEventListener('click', () => {
-                    let imported = 0;
-                    const seen = new Set(state.gameProfiles.map((p) => normalizePathKey(p.path)));
-                    detectedWrap.querySelectorAll('input[data-cand-idx]:checked').forEach((chk) => {
-                        const c = candidates[Number(chk.getAttribute('data-cand-idx'))];
-                        if (!c || !c.path) return;
-                        const k = normalizePathKey(c.path);
-                        if (seen.has(k)) return;
-                        seen.add(k);
-                        state.gameProfiles.push({
-                            id: `prof_${Date.now().toString(36)}_${imported}_${Math.random().toString(36).slice(2, 5)}`,
-                            name: String(c.name || t('dlg_prof_default_game_name')),
-                            path: String(c.path),
-                            game: String(c.game || 'other').toLowerCase(),
-                            isMod: false,
-                            source: 'detected',
-                            favorite: false
-                        });
-                        imported++;
-                    });
-                    if (imported > 0) {
-                        changed = true;
-                        savePersistedState(true);
-                        renderList();
-                    }
-                    detectedWrap.style.display = 'none';
+                    importCheckedCandidates();
                 });
             } catch (err) {
+                detectedCandidates = [];
                 detectedWrap.innerHTML = `<div class="dialog-danger-box">${escapeHtml(err && err.message ? err.message : t('dlg_prof_detect_err'))}</div>`;
             } finally {
                 detectBtn.disabled = false;
             }
         });
 
-        doneBtn.addEventListener('click', () => finish(changed));
+        doneBtn.addEventListener('click', () => {
+            if (requestCloseFn) requestCloseFn();
+        });
         renderList();
+    }, {
+        beforeCancel: () => {
+            if (requestCloseFn) requestCloseFn();
+        }
     });
 }
 

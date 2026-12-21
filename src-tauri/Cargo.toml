@@ -1,6 +1,6 @@
 [package]
 name = "advanced-mix-editor"
-version = "1.0.0"
+version = "1.0.1"
 description = "Advanced MIX Archive Editor for Command & Conquer (TD, RA1, TS, RA2, YR)"
 authors = ["FS-21"]
 license = "GPL-3.0-or-later"

@@ -13,7 +13,7 @@ use crate::config::{PipPlacement, WindowGeometry};
 use crate::error::{AmeError, AmeResult};
 use crate::state::{is_pip_window_label, AppState, PipLiveGeometry, PipWindowRecord, WindowSummary};
 
-const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.0.0";
+const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.0.1";
 const DEFAULT_WINDOW_WIDTH_LOGICAL: f64 = 1180.0;
 const DEFAULT_WINDOW_HEIGHT_LOGICAL: f64 = 740.0;
 const MIN_WINDOW_WIDTH_LOGICAL: f64 = 860.0;
@@ -252,7 +252,7 @@ fn emit_drop_hover(
     let _ = app.emit_to(target_label, EVENT_TAB_DROP_HOVER, payload);
 }
 
-fn explorer_window_count(app: &AppHandle, exclude: Option<&str>) -> usize {
+pub(crate) fn explorer_window_count(app: &AppHandle, exclude: Option<&str>) -> usize {
     app.webview_windows()
         .keys()
         .filter(|k| !is_pip_window_label(k) && Some(k.as_str()) != exclude)
@@ -690,9 +690,7 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
                 guard.clone()
             };
             if let Some(win) = geom {
-                let mut cfg = crate::config::load_config();
-                cfg.window = Some(win);
-                let _ = crate::config::save_config(cfg);
+                let _ = crate::config::update_window_geometry(win);
             }
         }
         WindowEvent::Destroyed => {

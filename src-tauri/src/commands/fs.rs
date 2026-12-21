@@ -608,9 +608,7 @@ fn save_tracked_window_geometry(state: &AppState) {
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     if let Some(win) = geom {
-        let mut cfg = crate::config::load_config();
-        cfg.window = Some(win);
-        let _ = crate::config::save_config(cfg);
+        let _ = crate::config::update_window_geometry(win);
     }
 }
 

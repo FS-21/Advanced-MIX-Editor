@@ -1448,6 +1448,7 @@ pub struct AppState {
     pub window_geometry: Mutex<Option<WindowGeometry>>,
     pub window_shown: AtomicBool,
     pub pending_maximize: AtomicBool,
+    pub config_revision: AtomicU64,
 }
 
 impl AppState {
@@ -1522,6 +1523,7 @@ impl AppState {
             window_geometry: Mutex::new(initial_window),
             window_shown: AtomicBool::new(false),
             pending_maximize: AtomicBool::new(false),
+            config_revision: AtomicU64::new(1),
         }
     }
 
@@ -3277,6 +3279,7 @@ impl AppState {
             window_geometry: Mutex::new(None),
             window_shown: AtomicBool::new(false),
             pending_maximize: AtomicBool::new(false),
+            config_revision: AtomicU64::new(1),
         }
     }
 }

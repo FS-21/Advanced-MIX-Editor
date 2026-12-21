@@ -161,6 +161,27 @@ export function setLanguage(lang) {
     return next;
 }
 
+export function syncLanguageFromState() {
+    const saved = (state && state.prefs && typeof state.prefs.language === 'string')
+        ? state.prefs.language
+        : 'en';
+    const next = _i18nNormalizeCode(saved);
+    const changed = next !== _i18nCurrentLang;
+    _i18nCurrentLang = next;
+    if (state && state.prefs) {
+        state.prefs.language = next;
+    }
+    if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.lang = next;
+    }
+    if (!changed) return next;
+    applyTranslations(document);
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('languagechange', { detail: { language: next, changed: true } }));
+    }
+    return next;
+}
+
 export function initLanguageSelector() {
     loadLanguage();
     applyTranslations(document);

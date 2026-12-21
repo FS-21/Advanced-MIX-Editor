@@ -1218,6 +1218,12 @@ pub struct AppConfig {
     pub window: Option<WindowGeometry>,
     #[serde(default)]
     pub session: SessionState,
+    /// In-process monotonic revision for cross-window optimistic concurrency (not written to INI).
+    #[serde(default)]
+    pub revision: u64,
+    /// True when a save merged fresher shared config from disk because the caller was behind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale_merged: bool,
 }
 
 impl Default for AppConfig {
@@ -1237,6 +1243,8 @@ impl Default for AppConfig {
             favorite_palettes: Vec::new(),
             window: None,
             session: SessionState::default(),
+            revision: 0,
+            stale_merged: false,
         }
     }
 }
@@ -1253,7 +1261,22 @@ fn dir_is_writable(dir: &Path) -> bool {
 }
 
 fn file_is_writable(path: &Path) -> bool {
-    OpenOptions::new().append(true).open(path).is_ok()
+    if OpenOptions::new().append(true).open(path).is_ok() {
+        return true;
+    }
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.permissions().readonly() {
+            return false;
+        }
+    }
+    // Retry briefly in case a transient antivirus or indexer handle momentarily locks the INI file.
+    for _ in 0..2u8 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        if OpenOptions::new().append(true).open(path).is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 fn fallback_config_path() -> PathBuf {
@@ -2591,28 +2614,123 @@ fn write_config_atomic_locked(
     Ok(())
 }
 
-fn save_config_at_locked(
+#[derive(Debug, Clone, Copy, Default)]
+struct SaveConfigOptions {
+    preserve_session: bool,
+    stale_shared_snapshot: bool,
+}
+
+fn save_config_with_options_at_locked(
     path: &Path,
     is_portable: bool,
     mut config: AppConfig,
+    opts: SaveConfigOptions,
 ) -> AmeResult<AppConfig> {
+    let existing_cfg = fs::read_to_string(path)
+        .ok()
+        .map(|text| parse_ini(&text, path.to_string_lossy().to_string(), is_portable));
+
     // Preserve authoritative PiP bounds already persisted on disk by PiP lifecycle hooks.
     let mut merged_sizes = sanitize_pip_sizes_map(&config.pip_sizes);
     let mut merged_positions = sanitize_pip_positions_map(&config.pip_positions);
-    if let Ok(existing_text) = fs::read_to_string(path) {
-        let existing_cfg = parse_ini(&existing_text, path.to_string_lossy().to_string(), is_portable);
-        for (k, v) in existing_cfg.pip_sizes {
-            merged_sizes.insert(k, v);
+    if let Some(ref existing) = existing_cfg {
+        for (k, v) in &existing.pip_sizes {
+            merged_sizes.insert(k.clone(), *v);
         }
-        for (k, v) in existing_cfg.pip_positions {
-            merged_positions.insert(k, v);
+        for (k, v) in &existing.pip_positions {
+            merged_positions.insert(k.clone(), *v);
         }
     }
     config.pip_sizes = merged_sizes;
     config.pip_positions = merged_positions;
 
+    if let Some(existing) = existing_cfg {
+        if opts.preserve_session {
+            config.session = existing.session.clone();
+        }
+        if opts.stale_shared_snapshot {
+            config.last_dir = existing.last_dir;
+            config.prefs = existing.prefs;
+            config.shortcuts = existing.shortcuts;
+            config.pip = existing.pip;
+            config.search_history = existing.search_history;
+            config.scope_presets = existing.scope_presets;
+            config.game_profiles = existing.game_profiles;
+            config.favorite_palettes = existing.favorite_palettes;
+            if config.window.is_none() {
+                config.window = existing.window;
+            }
+        }
+    }
+
     write_config_atomic_locked(path, is_portable, &mut config)?;
     Ok(config)
+}
+
+fn save_config_at_locked(
+    path: &Path,
+    is_portable: bool,
+    config: AppConfig,
+) -> AmeResult<AppConfig> {
+    save_config_with_options_at_locked(path, is_portable, config, SaveConfigOptions::default())
+}
+
+fn save_config_guarded_at_locked(
+    path: &Path,
+    is_portable: bool,
+    config: AppConfig,
+    revision_counter: &AtomicU64,
+    preserve_session: bool,
+) -> AmeResult<(AppConfig, bool)> {
+    let current_rev = revision_counter.load(Ordering::SeqCst).max(1);
+    let stale_shared_snapshot = config.revision < current_rev;
+
+    // If a secondary window sends a stale snapshot, nothing it owns should overwrite disk.
+    if stale_shared_snapshot && preserve_session {
+        if let Ok(existing_text) = fs::read_to_string(path) {
+            let mut existing =
+                parse_ini(&existing_text, path.to_string_lossy().to_string(), is_portable);
+            existing.revision = current_rev;
+            existing.stale_merged = true;
+            return Ok((existing, false));
+        }
+    }
+
+    let mut saved = save_config_with_options_at_locked(
+        path,
+        is_portable,
+        config,
+        SaveConfigOptions {
+            preserve_session,
+            stale_shared_snapshot,
+        },
+    )?;
+    let next_rev = current_rev.saturating_add(1);
+    revision_counter.store(next_rev, Ordering::SeqCst);
+    saved.revision = next_rev;
+    saved.stale_merged = stale_shared_snapshot;
+    Ok((saved, true))
+}
+
+fn update_window_geometry_at_locked(
+    path: &Path,
+    is_portable: bool,
+    geom: WindowGeometry,
+) -> AmeResult<()> {
+    let path_str = path.to_string_lossy().to_string();
+    let mut cfg = match fs::read_to_string(path) {
+        Ok(content) => parse_ini(&content, path_str, is_portable),
+        Err(_) => AppConfig {
+            config_path: path_str,
+            is_portable,
+            ..AppConfig::default()
+        },
+    };
+    if cfg.window.as_ref() == Some(&geom) {
+        return Ok(());
+    }
+    cfg.window = Some(geom);
+    write_config_atomic_locked(path, is_portable, &mut cfg)
 }
 
 #[cfg(test)]
@@ -2696,11 +2814,34 @@ fn update_pip_window_size_at(
 }
 
 /// Atomically writes `Advanced-MIX-Editor.ini` via a serialized unique `.ini.tmp.<pid>.<seq>` file.
+#[allow(dead_code)]
 pub fn save_config(config: AppConfig) -> AmeResult<AppConfig> {
     let lock = CONFIG_WRITE_LOCK.get_or_init(|| Mutex::new(()));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let (path, is_portable) = resolve_config_location();
     save_config_at_locked(&path, is_portable, config)
+}
+
+/// Saves `Advanced-MIX-Editor.ini` with cross-window revision guards and optional session isolation.
+/// Returns `(authoritative_config, wrote_to_disk)`.
+pub fn save_config_guarded(
+    config: AppConfig,
+    revision_counter: &AtomicU64,
+    preserve_session: bool,
+) -> AmeResult<(AppConfig, bool)> {
+    let lock = CONFIG_WRITE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (path, is_portable) = resolve_config_location();
+    save_config_guarded_at_locked(&path, is_portable, config, revision_counter, preserve_session)
+}
+
+/// Reloads the live INI file under the write lock, updates `[Window]`, and saves atomically
+/// without disturbing unrelated sections such as `[GameProfiles.*]` or `[SessionTab.*]`.
+pub fn update_window_geometry(geom: WindowGeometry) -> AmeResult<()> {
+    let lock = CONFIG_WRITE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (path, is_portable) = resolve_config_location();
+    update_window_geometry_at_locked(&path, is_portable, geom)
 }
 
 /// Reloads the live INI file under the write lock, updates `[PipSizes]` and `[PipPositions]`
@@ -2989,6 +3130,8 @@ mod tests {
                 ("open-mix".to_string(), "Ctrl+Shift+M".to_string()),
                 ("close-tab".to_string(), String::new()),
             ]),
+            revision: 0,
+            stale_merged: false,
         };
 
         let text = serialize_ini(&cfg);
@@ -3889,6 +4032,124 @@ mod tests {
         assert_eq!(lookup_pip_window_size(&parsed.pip_sizes, "tasks"), Some([440, 540]));
         assert_eq!(lookup_pip_window_position(&parsed.pip_positions, "tasks"), Some(pos));
         assert_eq!(parsed.pip.tasks, 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_cross_window_guarded_save_prevents_stale_profile_wipe_and_session_clobber() {
+        let dir = std::env::temp_dir().join(format!(
+            "ame-xwin-config-test-{}-{}",
+            std::process::id(),
+            CONFIG_TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let ini_path = dir.join(INI_FILE_NAME);
+        let rev = AtomicU64::new(1);
+
+        let primary_tab = SavedTabSession {
+            split_enabled: false,
+            split_ratio: 0.5,
+            active_pane_index: 0,
+            left_location: Location::Dir {
+                path: r"C:\Games\YR".to_string(),
+            },
+            right_location: None,
+        };
+        let secondary_tab = SavedTabSession {
+            split_enabled: false,
+            split_ratio: 0.5,
+            active_pane_index: 0,
+            left_location: Location::Mix {
+                root_path: r"C:\Mods\Test\expandmd01.mix".to_string(),
+                nested_chain: vec![],
+            },
+            right_location: None,
+        };
+
+        // Primary window saves initial tabs and a new GameProfile at rev 1 -> rev 2.
+        let mut win_a = AppConfig::default();
+        win_a.revision = 1;
+        win_a.session.tabs = vec![primary_tab.clone()];
+        win_a.game_profiles.push(GameProfile {
+            id: "prof_1".to_string(),
+            name: "Mental Omega".to_string(),
+            path: r"C:\Games\MentalOmega".to_string(),
+            game: "yr".to_string(),
+            is_mod: true,
+            source: "custom".to_string(),
+            favorite: true,
+        });
+        let (saved_a, wrote_a) =
+            save_config_guarded_at_locked(&ini_path, true, win_a, &rev, false)
+                .expect("primary save");
+        assert!(wrote_a);
+        assert_eq!(saved_a.revision, 2);
+        assert_eq!(saved_a.game_profiles.len(), 1);
+
+        // Secondary window with stale rev 1 and empty game_profiles attempts to save its own tab.
+        let mut stale_win_b = AppConfig::default();
+        stale_win_b.revision = 1;
+        stale_win_b.session.tabs = vec![secondary_tab.clone()];
+        let (res_b, wrote_b) =
+            save_config_guarded_at_locked(&ini_path, true, stale_win_b, &rev, true)
+                .expect("stale secondary save");
+        assert!(!wrote_b);
+        assert_eq!(res_b.revision, 2);
+        assert_eq!(res_b.game_profiles.len(), 1);
+        assert_eq!(res_b.game_profiles[0].name, "Mental Omega");
+        assert_eq!(res_b.session.tabs, vec![primary_tab.clone()]);
+
+        // Up-to-date secondary window (rev 2) adds a second profile while preserving primary session.
+        let mut fresh_win_b = res_b.clone();
+        fresh_win_b.session.tabs = vec![secondary_tab.clone()];
+        fresh_win_b.game_profiles.push(GameProfile {
+            id: "prof_2".to_string(),
+            name: "Tiberian Sun".to_string(),
+            path: r"C:\Games\TS".to_string(),
+            game: "ts".to_string(),
+            is_mod: false,
+            source: "custom".to_string(),
+            favorite: false,
+        });
+        let (saved_b2, wrote_b2) =
+            save_config_guarded_at_locked(&ini_path, true, fresh_win_b, &rev, true)
+                .expect("fresh secondary save");
+        assert!(wrote_b2);
+        assert_eq!(saved_b2.revision, 3);
+        assert_eq!(saved_b2.game_profiles.len(), 2);
+        assert_eq!(saved_b2.session.tabs, vec![primary_tab.clone()]);
+
+        // Primary window still at rev 2 updates its open tabs before processing rev 3 sync:
+        // must keep both profiles from disk while saving primary's updated session tabs.
+        let mut stale_primary = saved_a.clone();
+        stale_primary.session.tabs.push(secondary_tab.clone());
+        let (saved_a2, wrote_a2) =
+            save_config_guarded_at_locked(&ini_path, true, stale_primary, &rev, false)
+                .expect("stale primary tab save");
+        assert!(wrote_a2);
+        assert_eq!(saved_a2.revision, 4);
+        assert_eq!(saved_a2.game_profiles.len(), 2);
+        assert_eq!(saved_a2.session.tabs.len(), 2);
+
+        // Atomic window geometry update must preserve all profiles and tabs.
+        let geom = WindowGeometry {
+            x: 100,
+            y: 50,
+            width: 1400,
+            height: 900,
+            maximized: false,
+        };
+        update_window_geometry_at_locked(&ini_path, true, geom.clone())
+            .expect("atomic geometry update");
+        let final_cfg = parse_ini(
+            &fs::read_to_string(&ini_path).expect("read final ini"),
+            ini_path.to_string_lossy().to_string(),
+            true,
+        );
+        assert_eq!(final_cfg.window, Some(geom));
+        assert_eq!(final_cfg.game_profiles.len(), 2);
+        assert_eq!(final_cfg.session.tabs.len(), 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -94,7 +94,7 @@ jobs:
             fi
           fi
         else
-          find src-tauri/target/release/bundle/appimage -name "*.AppImage" -exec cp {} desktop-dist/ \; 2>/dev/null || true
+          find src-tauri/target/release/bundle/appimage -maxdepth 1 -name "*.AppImage" ! -name "linuxdeploy*" -exec cp {} desktop-dist/ \; 2>/dev/null || true
           find src-tauri/target/release/bundle/deb -name "*.deb" -exec cp {} desktop-dist/ \; 2>/dev/null || true
           find src-tauri/target/release/bundle/rpm -name "*.rpm" -exec cp {} desktop-dist/ \; 2>/dev/null || true
         fi

@@ -31,6 +31,10 @@ export function normalizeColumnOrder(raw) {
 
 let _stateUidCounter = 0;
 let _stateSaveTimer = null;
+let _stateConfigRevision = 0;
+let _stateSaveInFlight = null;
+let _stateSaveQueued = false;
+let _stateSaveQueuedResolvers = [];
 
 function _stateNextId(prefix) {
     _stateUidCounter += 1;
@@ -909,8 +913,365 @@ function _stateBuildConfigPayload() {
         scopePresets: cleanPresets,
         gameProfiles: cleanProfiles,
         favoritePalettes: cleanFavoritePalettes,
-        session: _stateSerializeSessionFromTabs()
+        session: _stateSerializeSessionFromTabs(),
+        revision: _stateConfigRevision
     };
+}
+
+function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
+    const prevLanguage = (state.prefs && typeof state.prefs.language === 'string')
+        ? state.prefs.language
+        : 'en';
+    if (!cfg || typeof cfg !== 'object') {
+        return { languageChanged: false };
+    }
+
+    if (typeof cfg.revision === 'number' && Number.isFinite(cfg.revision) && cfg.revision > _stateConfigRevision) {
+        _stateConfigRevision = Math.floor(cfg.revision);
+    }
+    if (typeof cfg.configPath === 'string') state.configPath = cfg.configPath;
+    if (typeof cfg.isPortable === 'boolean') state.isPortable = cfg.isPortable;
+    if (typeof cfg.lastDir === 'string' && (applySession || cfg.lastDir.trim().length > 0)) {
+        state.lastDir = cfg.lastDir;
+    }
+
+    if (cfg.prefs && typeof cfg.prefs === 'object') {
+        if (typeof cfg.prefs.showIdHex === 'boolean') state.prefs.showIdHex = cfg.prefs.showIdHex;
+        if (typeof cfg.prefs.showOffset === 'boolean') state.prefs.showOffset = cfg.prefs.showOffset;
+        if (typeof cfg.prefs.showInspector === 'boolean') state.prefs.showInspector = cfg.prefs.showInspector;
+        if (typeof cfg.prefs.inspectorWidth === 'number' && Number.isFinite(cfg.prefs.inspectorWidth) && cfg.prefs.inspectorWidth >= 260 && cfg.prefs.inspectorWidth <= 1400) {
+            state.prefs.inspectorWidth = Math.round(cfg.prefs.inspectorWidth);
+        } else {
+            state.prefs.inspectorWidth = null;
+        }
+        if (cfg.prefs.sizeFormat === 'bytes' || cfg.prefs.sizeFormat === 'auto') {
+            state.prefs.sizeFormat = cfg.prefs.sizeFormat;
+        }
+        if (typeof cfg.prefs.showSplash === 'boolean') state.prefs.showSplash = cfg.prefs.showSplash;
+        if (typeof cfg.prefs.confirmDiskMove === 'boolean') state.prefs.confirmDiskMove = cfg.prefs.confirmDiskMove;
+        if (typeof cfg.prefs.checkUpdatesOnStartup === 'boolean') {
+            state.prefs.checkUpdatesOnStartup = cfg.prefs.checkUpdatesOnStartup;
+        }
+        if (typeof cfg.prefs.skippedUpdateVersion === 'string') {
+            state.prefs.skippedUpdateVersion = cfg.prefs.skippedUpdateVersion.trim().slice(0, 64);
+        }
+        if (typeof cfg.prefs.lastUpdateCheckTs === 'number' && Number.isFinite(cfg.prefs.lastUpdateCheckTs) && cfg.prefs.lastUpdateCheckTs >= 0) {
+            state.prefs.lastUpdateCheckTs = Math.floor(cfg.prefs.lastUpdateCheckTs);
+        }
+        if (typeof cfg.prefs.singleInstanceMode === 'string') {
+            state.prefs.singleInstanceMode = cfg.prefs.singleInstanceMode.trim().toLowerCase() === 'window'
+                ? 'window'
+                : 'tab';
+        }
+        if (typeof cfg.prefs.language === 'string' && cfg.prefs.language.trim()) {
+            state.prefs.language = cfg.prefs.language.trim().toLowerCase();
+        } else {
+            state.prefs.language = 'en';
+        }
+        if (typeof cfg.prefs.audioVolume === 'number' && Number.isFinite(cfg.prefs.audioVolume)) {
+            state.prefs.audioVolume = Math.min(100, Math.max(0, Math.round(cfg.prefs.audioVolume)));
+        }
+        if (typeof cfg.prefs.audioMuted === 'boolean') state.prefs.audioMuted = cfg.prefs.audioMuted;
+        if (typeof cfg.prefs.audioLoop === 'boolean') state.prefs.audioLoop = cfg.prefs.audioLoop;
+        if (typeof cfg.prefs.audioAutoplay === 'boolean') state.prefs.audioAutoplay = cfg.prefs.audioAutoplay;
+        if (typeof cfg.prefs.shpAutoPalette === 'boolean') state.prefs.shpAutoPalette = cfg.prefs.shpAutoPalette;
+        const okZoom = new Set(['fit', '1', '2', '3', '4', '6', '8']);
+        const okBg = new Set(['checker', 'dark', 'black', 'blue', 'magenta']);
+        const okFps = new Set([1, 5, 10, 15, 30, 60]);
+        const okRemap = new Set(['original', 'red', 'blue', 'green', 'yellow', 'orange', 'cyan', 'purple', 'pink']);
+        const okShadow = new Set(['normal', 'shadowOnly', 'composite']);
+        const okTheatre = new Set(['tem', 'sno', 'urb', 'ubn', 'lun', 'des']);
+        const okImgMode = new Set(['exact3dNeighborhood', 'perceptualRedmean', 'redmeanDither', 'indexSwap']);
+        if (typeof cfg.prefs.shpZoom === 'string' && okZoom.has(cfg.prefs.shpZoom.toLowerCase())) {
+            state.prefs.shpZoom = cfg.prefs.shpZoom.toLowerCase();
+        }
+        if (typeof cfg.prefs.shpBgMode === 'string' && okBg.has(cfg.prefs.shpBgMode.toLowerCase())) {
+            state.prefs.shpBgMode = cfg.prefs.shpBgMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.shpTransparentZero === 'boolean') state.prefs.shpTransparentZero = cfg.prefs.shpTransparentZero;
+        if (typeof cfg.prefs.shpShowBbox === 'boolean') state.prefs.shpShowBbox = cfg.prefs.shpShowBbox;
+        if (typeof cfg.prefs.shpThumbsExpanded === 'boolean') state.prefs.shpThumbsExpanded = cfg.prefs.shpThumbsExpanded;
+        if (typeof cfg.prefs.shpPalGridExpanded === 'boolean') state.prefs.shpPalGridExpanded = cfg.prefs.shpPalGridExpanded;
+        if (okFps.has(Number(cfg.prefs.shpFps))) state.prefs.shpFps = Number(cfg.prefs.shpFps);
+        if (typeof cfg.prefs.shpLoop === 'boolean') state.prefs.shpLoop = cfg.prefs.shpLoop;
+        if (typeof cfg.prefs.shpRemapId === 'string' && okRemap.has(cfg.prefs.shpRemapId.toLowerCase())) {
+            state.prefs.shpRemapId = cfg.prefs.shpRemapId.toLowerCase();
+        }
+        if (typeof cfg.prefs.shpShadowMode === 'string' && okShadow.has(cfg.prefs.shpShadowMode)) {
+            state.prefs.shpShadowMode = cfg.prefs.shpShadowMode;
+        }
+        if (typeof cfg.prefs.shpLastTheatre === 'string' && okTheatre.has(cfg.prefs.shpLastTheatre.toLowerCase())) {
+            state.prefs.shpLastTheatre = cfg.prefs.shpLastTheatre.toLowerCase();
+        }
+        if (typeof cfg.prefs.shpEdZoom === 'string' && okZoom.has(cfg.prefs.shpEdZoom.toLowerCase())) {
+            state.prefs.shpEdZoom = cfg.prefs.shpEdZoom.toLowerCase();
+        }
+        if (typeof cfg.prefs.shpEdBgMode === 'string' && okBg.has(cfg.prefs.shpEdBgMode.toLowerCase())) {
+            state.prefs.shpEdBgMode = cfg.prefs.shpEdBgMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.shpEdTransparentZero === 'boolean') state.prefs.shpEdTransparentZero = cfg.prefs.shpEdTransparentZero;
+        if (typeof cfg.prefs.shpEdShowGrid === 'boolean') state.prefs.shpEdShowGrid = cfg.prefs.shpEdShowGrid;
+        if (typeof cfg.prefs.shpEdShowCrosshair === 'boolean') state.prefs.shpEdShowCrosshair = cfg.prefs.shpEdShowCrosshair;
+        if (typeof cfg.prefs.shpEdShowBbox === 'boolean') state.prefs.shpEdShowBbox = cfg.prefs.shpEdShowBbox;
+        if (typeof cfg.prefs.shpEdRemapId === 'string' && okRemap.has(cfg.prefs.shpEdRemapId.toLowerCase())) {
+            state.prefs.shpEdRemapId = cfg.prefs.shpEdRemapId.toLowerCase();
+        }
+        if (typeof cfg.prefs.shpEdShadowMode === 'string' && okShadow.has(cfg.prefs.shpEdShadowMode)) {
+            state.prefs.shpEdShadowMode = cfg.prefs.shpEdShadowMode;
+        }
+        if (okFps.has(Number(cfg.prefs.shpEdFps))) state.prefs.shpEdFps = Number(cfg.prefs.shpEdFps);
+        if (typeof cfg.prefs.shpEdLoop === 'boolean') state.prefs.shpEdLoop = cfg.prefs.shpEdLoop;
+        if (cfg.prefs.imgZoomMode === 'fit' || cfg.prefs.imgZoomMode === 'manual') {
+            state.prefs.imgZoomMode = cfg.prefs.imgZoomMode;
+        }
+        if (typeof cfg.prefs.imgZoom === 'number' && Number.isFinite(cfg.prefs.imgZoom)) {
+            state.prefs.imgZoom = Math.min(16, Math.max(0.125, cfg.prefs.imgZoom));
+        }
+        if (typeof cfg.prefs.imgAlphaOnly === 'boolean') state.prefs.imgAlphaOnly = cfg.prefs.imgAlphaOnly;
+        state.prefs.imgTransparentZero = typeof cfg.prefs.imgTransparentZero === 'boolean'
+            ? cfg.prefs.imgTransparentZero
+            : null;
+        if (typeof cfg.prefs.imgProtectRemap === 'boolean') state.prefs.imgProtectRemap = cfg.prefs.imgProtectRemap;
+        state.prefs.imgApplyMode = (typeof cfg.prefs.imgApplyMode === 'string' && okImgMode.has(cfg.prefs.imgApplyMode))
+            ? cfg.prefs.imgApplyMode
+            : null;
+        if (typeof cfg.prefs.textWordWrap === 'boolean') state.prefs.textWordWrap = cfg.prefs.textWordWrap;
+        const okTextSyntax = new Set(['auto', 'ini', 'plain']);
+        if (typeof cfg.prefs.textSyntaxMode === 'string' && okTextSyntax.has(cfg.prefs.textSyntaxMode.toLowerCase())) {
+            state.prefs.textSyntaxMode = cfg.prefs.textSyntaxMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.textReadOnly === 'boolean') state.prefs.textReadOnly = cfg.prefs.textReadOnly;
+        if (typeof cfg.prefs.hexReadOnly === 'boolean') state.prefs.hexReadOnly = cfg.prefs.hexReadOnly;
+        const okVxlView = new Set(['color', 'normals', 'depth', 'sections', 'shadow']);
+        const okVxlNormal = new Set(['file', 'computed', 'flat']);
+        const okVxlGrid = new Set(['off', 'ts', 'ra2']);
+        const okVxlFrame = new Set(['world', 'camera']);
+        const okVxlAo = new Set(['off', 'contact', 'raycast']);
+        if (typeof cfg.prefs.vxlBgMode === 'string' && okBg.has(cfg.prefs.vxlBgMode.toLowerCase())) {
+            state.prefs.vxlBgMode = cfg.prefs.vxlBgMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.vxlRemapId === 'string' && okRemap.has(cfg.prefs.vxlRemapId.toLowerCase())) {
+            state.prefs.vxlRemapId = cfg.prefs.vxlRemapId.toLowerCase();
+        }
+        if (typeof cfg.prefs.vxlViewMode === 'string' && okVxlView.has(cfg.prefs.vxlViewMode.toLowerCase())) {
+            state.prefs.vxlViewMode = cfg.prefs.vxlViewMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.vxlNormalSource === 'string' && okVxlNormal.has(cfg.prefs.vxlNormalSource.toLowerCase())) {
+            state.prefs.vxlNormalSource = cfg.prefs.vxlNormalSource.toLowerCase();
+        }
+        if (typeof cfg.prefs.vxlUseVpl === 'boolean') state.prefs.vxlUseVpl = cfg.prefs.vxlUseVpl;
+        if (typeof cfg.prefs.vxlAutoParts === 'boolean') state.prefs.vxlAutoParts = cfg.prefs.vxlAutoParts;
+        if (typeof cfg.prefs.vxlShowShadow === 'boolean') state.prefs.vxlShowShadow = cfg.prefs.vxlShowShadow;
+        if (typeof cfg.prefs.vxlShowAxes === 'boolean') state.prefs.vxlShowAxes = cfg.prefs.vxlShowAxes;
+        if (typeof cfg.prefs.vxlShowBbox === 'boolean') state.prefs.vxlShowBbox = cfg.prefs.vxlShowBbox;
+        if (typeof cfg.prefs.vxlIsoGrid === 'string' && okVxlGrid.has(cfg.prefs.vxlIsoGrid.toLowerCase())) {
+            state.prefs.vxlIsoGrid = cfg.prefs.vxlIsoGrid.toLowerCase();
+        }
+        if (typeof cfg.prefs.vxlLightFrame === 'string' && okVxlFrame.has(cfg.prefs.vxlLightFrame.toLowerCase())) {
+            state.prefs.vxlLightFrame = cfg.prefs.vxlLightFrame.toLowerCase();
+        }
+        if (typeof cfg.prefs.vxlLightAz === 'number' && Number.isFinite(cfg.prefs.vxlLightAz)) {
+            state.prefs.vxlLightAz = Math.min(360, Math.max(-180, Math.round(cfg.prefs.vxlLightAz)));
+        }
+        if (typeof cfg.prefs.vxlLightEl === 'number' && Number.isFinite(cfg.prefs.vxlLightEl)) {
+            state.prefs.vxlLightEl = Math.min(90, Math.max(-90, Math.round(cfg.prefs.vxlLightEl)));
+        }
+        if (typeof cfg.prefs.vxlAmbient === 'number' && Number.isFinite(cfg.prefs.vxlAmbient)) {
+            state.prefs.vxlAmbient = Math.min(100, Math.max(0, Math.round(cfg.prefs.vxlAmbient)));
+        }
+        if (typeof cfg.prefs.vxlDiffuse === 'number' && Number.isFinite(cfg.prefs.vxlDiffuse)) {
+            state.prefs.vxlDiffuse = Math.min(100, Math.max(0, Math.round(cfg.prefs.vxlDiffuse)));
+        }
+        if (typeof cfg.prefs.vxlSpecular === 'number' && Number.isFinite(cfg.prefs.vxlSpecular)) {
+            state.prefs.vxlSpecular = Math.min(100, Math.max(0, Math.round(cfg.prefs.vxlSpecular)));
+        }
+        if (typeof cfg.prefs.vxlAoMode === 'string' && okVxlAo.has(cfg.prefs.vxlAoMode.toLowerCase())) {
+            state.prefs.vxlAoMode = cfg.prefs.vxlAoMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.vxlAoStrength === 'number' && Number.isFinite(cfg.prefs.vxlAoStrength)) {
+            state.prefs.vxlAoStrength = Math.min(100, Math.max(0, Math.round(cfg.prefs.vxlAoStrength)));
+        }
+        if (typeof cfg.prefs.vxlFps === 'number' && Number.isFinite(cfg.prefs.vxlFps)) {
+            state.prefs.vxlFps = Math.min(60, Math.max(1, Math.round(cfg.prefs.vxlFps)));
+        }
+        if (typeof cfg.prefs.vxlLoop === 'boolean') state.prefs.vxlLoop = cfg.prefs.vxlLoop;
+        if (typeof cfg.prefs.vxlInterpolateHva === 'boolean') state.prefs.vxlInterpolateHva = cfg.prefs.vxlInterpolateHva;
+        const okCsfPageSize = new Set([50, 100, 250, 500]);
+        const okCsfSort = new Set(['binary', 'label_asc', 'label_desc', 'value_asc', 'conflicts']);
+        const okCsfScope = new Set(['all', 'label', 'value', 'sound']);
+        if (okCsfPageSize.has(Number(cfg.prefs.csfPageSize))) {
+            state.prefs.csfPageSize = Number(cfg.prefs.csfPageSize);
+        }
+        if (typeof cfg.prefs.csfSortMode === 'string' && okCsfSort.has(cfg.prefs.csfSortMode.toLowerCase())) {
+            state.prefs.csfSortMode = cfg.prefs.csfSortMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.csfSearchScope === 'string' && okCsfScope.has(cfg.prefs.csfSearchScope.toLowerCase())) {
+            state.prefs.csfSearchScope = cfg.prefs.csfSearchScope.toLowerCase();
+        }
+        if (typeof cfg.prefs.csfCaseSensitive === 'boolean') state.prefs.csfCaseSensitive = cfg.prefs.csfCaseSensitive;
+        if (typeof cfg.prefs.csfRegex === 'boolean') state.prefs.csfRegex = cfg.prefs.csfRegex;
+        const okTmpView = new Set(['normal', 'placeholders', 'zdata', 'real_zdata', 'depth_audit', 'height', 'land_type', 'radar']);
+        const okTmpGridStyle = new Set(['none', 'light', 'dark']);
+        if (typeof cfg.prefs.tmpViewMode === 'string') {
+            const tv = cfg.prefs.tmpViewMode.trim().toLowerCase();
+            if (tv === 'extra_only') {
+                state.prefs.tmpViewMode = 'normal';
+            } else if (okTmpView.has(tv)) {
+                state.prefs.tmpViewMode = tv;
+            }
+        }
+        if (typeof cfg.prefs.tmpZoom === 'string' && okZoom.has(cfg.prefs.tmpZoom.toLowerCase())) {
+            state.prefs.tmpZoom = cfg.prefs.tmpZoom.toLowerCase();
+        }
+        if (typeof cfg.prefs.tmpBgMode === 'string' && okBg.has(cfg.prefs.tmpBgMode.toLowerCase())) {
+            state.prefs.tmpBgMode = cfg.prefs.tmpBgMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.tmpShowExtra === 'boolean') state.prefs.tmpShowExtra = cfg.prefs.tmpShowExtra;
+        if (typeof cfg.prefs.tmpShowGrid === 'boolean') state.prefs.tmpShowGrid = cfg.prefs.tmpShowGrid;
+        if (typeof cfg.prefs.tmpShowEmpty === 'boolean') state.prefs.tmpShowEmpty = cfg.prefs.tmpShowEmpty;
+        if (typeof cfg.prefs.tmpGridStyle === 'string' && okTmpGridStyle.has(cfg.prefs.tmpGridStyle.trim().toLowerCase())) {
+            state.prefs.tmpGridStyle = cfg.prefs.tmpGridStyle.trim().toLowerCase();
+        }
+        if (typeof cfg.prefs.tmpFlatCells === 'boolean') state.prefs.tmpFlatCells = cfg.prefs.tmpFlatCells;
+        if (typeof cfg.prefs.tmpBondSelection === 'boolean') state.prefs.tmpBondSelection = cfg.prefs.tmpBondSelection;
+        const okMapTab = new Set(['preview', 'ini']);
+        const okMapMode = new Set(['auto', 'embedded', 'terrain']);
+        const okMapCrop = new Set(['local', 'full']);
+        if (typeof cfg.prefs.mapDefaultTab === 'string' && okMapTab.has(cfg.prefs.mapDefaultTab.toLowerCase())) {
+            state.prefs.mapDefaultTab = cfg.prefs.mapDefaultTab.toLowerCase();
+        }
+        if (typeof cfg.prefs.mapPreviewMode === 'string') {
+            const mm = cfg.prefs.mapPreviewMode.trim().toLowerCase();
+            if (mm === 'minimap' || mm === 'hd_terrain') {
+                state.prefs.mapPreviewMode = 'terrain';
+            } else if (okMapMode.has(mm)) {
+                state.prefs.mapPreviewMode = mm;
+            }
+        }
+        if (typeof cfg.prefs.mapCropMode === 'string' && okMapCrop.has(cfg.prefs.mapCropMode.toLowerCase())) {
+            state.prefs.mapCropMode = cfg.prefs.mapCropMode.toLowerCase();
+        }
+        if (typeof cfg.prefs.mapShowMarkers === 'boolean') state.prefs.mapShowMarkers = cfg.prefs.mapShowMarkers;
+        if (typeof cfg.prefs.mapShowLighting === 'boolean') state.prefs.mapShowLighting = cfg.prefs.mapShowLighting;
+        if (typeof cfg.prefs.mapShowOverlays === 'boolean') state.prefs.mapShowOverlays = cfg.prefs.mapShowOverlays;
+        if (typeof cfg.prefs.mapShowSmudges === 'boolean') state.prefs.mapShowSmudges = cfg.prefs.mapShowSmudges;
+        if (typeof cfg.prefs.mapShowObjects === 'boolean') state.prefs.mapShowObjects = cfg.prefs.mapShowObjects;
+        if (typeof cfg.prefs.mapShowShadows === 'boolean') state.prefs.mapShowShadows = cfg.prefs.mapShowShadows;
+        if (typeof cfg.prefs.mapShowAlphaLights === 'boolean') state.prefs.mapShowAlphaLights = cfg.prefs.mapShowAlphaLights;
+        if (typeof cfg.prefs.mapBgMode === 'string' && okBg.has(cfg.prefs.mapBgMode.toLowerCase())) {
+            state.prefs.mapBgMode = cfg.prefs.mapBgMode.toLowerCase();
+        }
+        state.prefs.lastDestLocation = _stateSanitizeRememberedDest(cfg.prefs.lastDestLocation);
+        state.prefs.dialogPrefs = _stateSanitizeDialogPrefs(cfg.prefs.dialogPrefs);
+        _stateViewerPalHydrated.clear();
+        if (Array.isArray(cfg.prefs.columnOrder) && cfg.prefs.columnOrder.length > 0) {
+            state.prefs.columnOrder = normalizeColumnOrder(cfg.prefs.columnOrder);
+        } else {
+            state.prefs.columnOrder = DEFAULT_COLUMN_ORDER.slice();
+        }
+    }
+
+    if (cfg.shortcuts && typeof cfg.shortcuts === 'object' && !Array.isArray(cfg.shortcuts)) {
+        state.shortcuts = _stateSanitizeShortcuts(cfg.shortcuts);
+    } else {
+        state.shortcuts = {};
+    }
+
+    const rawPipLoad = (cfg.pip && typeof cfg.pip === 'object')
+        ? cfg.pip
+        : (cfg.prefs && cfg.prefs.pip && typeof cfg.prefs.pip === 'object' ? cfg.prefs.pip : null);
+    if (rawPipLoad) {
+        const clampPip = (v, fb) => {
+            if (typeof v !== 'number' || !Number.isFinite(v)) return fb;
+            const t = Math.trunc(v);
+            if (t < 0) return -1;
+            if (t > 9999) return 9999;
+            return t === 0 ? 0 : t;
+        };
+        if (typeof rawPipLoad.limitPolicy === 'string') {
+            state.prefs.pip.limitPolicy = rawPipLoad.limitPolicy.trim().toLowerCase() === 'warn'
+                ? 'warn'
+                : 'replaceOldest';
+        }
+        if (typeof rawPipLoad.autoPauseAudio === 'boolean') {
+            state.prefs.pip.autoPauseAudio = rawPipLoad.autoPauseAudio;
+        }
+        state.prefs.pip.video = clampPip(rawPipLoad.video, 1);
+        state.prefs.pip.audio = clampPip(rawPipLoad.audio, 1);
+        state.prefs.pip.vxl = clampPip(rawPipLoad.vxl, 2);
+        state.prefs.pip.hvaVpl = clampPip(rawPipLoad.hvaVpl, 2);
+        state.prefs.pip.shp = clampPip(rawPipLoad.shp, 4);
+        state.prefs.pip.tmp = clampPip(rawPipLoad.tmp, 4);
+        state.prefs.pip.map = clampPip(rawPipLoad.map, 2);
+        state.prefs.pip.image = clampPip(rawPipLoad.image, 4);
+        state.prefs.pip.palette = clampPip(rawPipLoad.palette, 4);
+        state.prefs.pip.font = clampPip(rawPipLoad.font, 2);
+        state.prefs.pip.csf = clampPip(rawPipLoad.csf, 2);
+        state.prefs.pip.text = clampPip(rawPipLoad.text, 4);
+        state.prefs.pip.hex = clampPip(rawPipLoad.hex, 2);
+        state.prefs.pip.archive = clampPip(rawPipLoad.archive, 2);
+    }
+
+    if (Array.isArray(cfg.searchHistory)) {
+        state.searchHistory = cfg.searchHistory.map((item) => ({
+            id: String(item.id || _stateNextId('hist')),
+            query: String(item.query || ''),
+            useRegex: !!item.useRegex,
+            includeNestedMix: item.includeNestedMix !== false,
+            favorite: !!item.favorite,
+            timestamp: Number(item.timestamp) || Date.now(),
+            scopes: Array.isArray(item.scopes) ? item.scopes.map(_stateCloneScope).filter(Boolean) : []
+        }));
+    }
+
+    if (Array.isArray(cfg.scopePresets)) {
+        state.scopePresets = cfg.scopePresets.map((preset) => ({
+            id: String(preset.id || _stateNextId('preset')),
+            name: String(preset.name || 'Preset'),
+            scopes: Array.isArray(preset.scopes) ? preset.scopes.map(_stateCloneScope).filter(Boolean) : []
+        }));
+    }
+
+    if (Array.isArray(cfg.gameProfiles)) {
+        const validGames = new Set(['td', 'ra1', 'ts', 'ra2', 'yr', 'other']);
+        state.gameProfiles = cfg.gameProfiles
+            .filter((p) => p && typeof p.path === 'string' && p.path.trim().length > 0)
+            .map((prof) => ({
+                id: String(prof.id || _stateNextId('prof')),
+                name: String(prof.name || 'Profile'),
+                path: String(prof.path || ''),
+                game: validGames.has(String(prof.game || '').toLowerCase()) ? String(prof.game).toLowerCase() : 'other',
+                isMod: !!prof.isMod,
+                source: prof.source === 'detected' ? 'detected' : 'custom',
+                favorite: !!prof.favorite
+            }));
+    }
+
+    if (Array.isArray(cfg.favoritePalettes)) {
+        state.favoritePalettes = cfg.favoritePalettes
+            .map(_stateCleanFavoritePalette)
+            .filter(Boolean);
+    }
+
+    if (applySession && cfg.session && typeof cfg.session === 'object') {
+        const loadedTabs = Array.isArray(cfg.session.tabs)
+            ? cfg.session.tabs.map(_stateCleanSavedTabSession).filter(Boolean)
+            : [];
+        const rawIdx = Number(cfg.session.activeTabIndex);
+        const activeTabIndex = Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < loadedTabs.length
+            ? rawIdx
+            : 0;
+        state.session = {
+            activeTabIndex,
+            tabs: loadedTabs
+        };
+    }
+
+    if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.classList.toggle('no-splash', state.prefs.showSplash === false);
+    }
+
+    return { languageChanged: state.prefs.language !== prevLanguage };
 }
 
 export async function loadPersistedState() {
@@ -918,341 +1279,7 @@ export async function loadPersistedState() {
     try {
         const cfg = await api.loadAppConfig();
         if (cfg && typeof cfg === 'object') {
-            if (typeof cfg.configPath === 'string') state.configPath = cfg.configPath;
-            if (typeof cfg.isPortable === 'boolean') state.isPortable = cfg.isPortable;
-            if (typeof cfg.lastDir === 'string') state.lastDir = cfg.lastDir;
-
-            if (cfg.prefs && typeof cfg.prefs === 'object') {
-                if (typeof cfg.prefs.showIdHex === 'boolean') state.prefs.showIdHex = cfg.prefs.showIdHex;
-                if (typeof cfg.prefs.showOffset === 'boolean') state.prefs.showOffset = cfg.prefs.showOffset;
-                if (typeof cfg.prefs.showInspector === 'boolean') state.prefs.showInspector = cfg.prefs.showInspector;
-                if (typeof cfg.prefs.inspectorWidth === 'number' && Number.isFinite(cfg.prefs.inspectorWidth) && cfg.prefs.inspectorWidth >= 260 && cfg.prefs.inspectorWidth <= 1400) {
-                    state.prefs.inspectorWidth = Math.round(cfg.prefs.inspectorWidth);
-                } else {
-                    state.prefs.inspectorWidth = null;
-                }
-                if (cfg.prefs.sizeFormat === 'bytes' || cfg.prefs.sizeFormat === 'auto') {
-                    state.prefs.sizeFormat = cfg.prefs.sizeFormat;
-                }
-                if (typeof cfg.prefs.showSplash === 'boolean') state.prefs.showSplash = cfg.prefs.showSplash;
-                if (typeof cfg.prefs.confirmDiskMove === 'boolean') state.prefs.confirmDiskMove = cfg.prefs.confirmDiskMove;
-                if (typeof cfg.prefs.checkUpdatesOnStartup === 'boolean') {
-                    state.prefs.checkUpdatesOnStartup = cfg.prefs.checkUpdatesOnStartup;
-                }
-                if (typeof cfg.prefs.skippedUpdateVersion === 'string') {
-                    state.prefs.skippedUpdateVersion = cfg.prefs.skippedUpdateVersion.trim().slice(0, 64);
-                }
-                if (typeof cfg.prefs.lastUpdateCheckTs === 'number' && Number.isFinite(cfg.prefs.lastUpdateCheckTs) && cfg.prefs.lastUpdateCheckTs >= 0) {
-                    state.prefs.lastUpdateCheckTs = Math.floor(cfg.prefs.lastUpdateCheckTs);
-                }
-                if (typeof cfg.prefs.singleInstanceMode === 'string') {
-                    state.prefs.singleInstanceMode = cfg.prefs.singleInstanceMode.trim().toLowerCase() === 'window'
-                        ? 'window'
-                        : 'tab';
-                }
-                if (typeof cfg.prefs.language === 'string' && cfg.prefs.language.trim()) {
-                    state.prefs.language = cfg.prefs.language.trim().toLowerCase();
-                } else {
-                    state.prefs.language = 'en';
-                }
-                if (typeof cfg.prefs.audioVolume === 'number' && Number.isFinite(cfg.prefs.audioVolume)) {
-                    state.prefs.audioVolume = Math.min(100, Math.max(0, Math.round(cfg.prefs.audioVolume)));
-                }
-                if (typeof cfg.prefs.audioMuted === 'boolean') state.prefs.audioMuted = cfg.prefs.audioMuted;
-                if (typeof cfg.prefs.audioLoop === 'boolean') state.prefs.audioLoop = cfg.prefs.audioLoop;
-                if (typeof cfg.prefs.audioAutoplay === 'boolean') state.prefs.audioAutoplay = cfg.prefs.audioAutoplay;
-                if (typeof cfg.prefs.shpAutoPalette === 'boolean') state.prefs.shpAutoPalette = cfg.prefs.shpAutoPalette;
-                const okZoom = new Set(['fit', '1', '2', '3', '4', '6', '8']);
-                const okBg = new Set(['checker', 'dark', 'black', 'blue', 'magenta']);
-                const okFps = new Set([1, 5, 10, 15, 30, 60]);
-                const okRemap = new Set(['original', 'red', 'blue', 'green', 'yellow', 'orange', 'cyan', 'purple', 'pink']);
-                const okShadow = new Set(['normal', 'shadowOnly', 'composite']);
-                const okTheatre = new Set(['tem', 'sno', 'urb', 'ubn', 'lun', 'des']);
-                const okImgMode = new Set(['exact3dNeighborhood', 'perceptualRedmean', 'redmeanDither', 'indexSwap']);
-                if (typeof cfg.prefs.shpZoom === 'string' && okZoom.has(cfg.prefs.shpZoom.toLowerCase())) {
-                    state.prefs.shpZoom = cfg.prefs.shpZoom.toLowerCase();
-                }
-                if (typeof cfg.prefs.shpBgMode === 'string' && okBg.has(cfg.prefs.shpBgMode.toLowerCase())) {
-                    state.prefs.shpBgMode = cfg.prefs.shpBgMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.shpTransparentZero === 'boolean') state.prefs.shpTransparentZero = cfg.prefs.shpTransparentZero;
-                if (typeof cfg.prefs.shpShowBbox === 'boolean') state.prefs.shpShowBbox = cfg.prefs.shpShowBbox;
-                if (typeof cfg.prefs.shpThumbsExpanded === 'boolean') state.prefs.shpThumbsExpanded = cfg.prefs.shpThumbsExpanded;
-                if (typeof cfg.prefs.shpPalGridExpanded === 'boolean') state.prefs.shpPalGridExpanded = cfg.prefs.shpPalGridExpanded;
-                if (okFps.has(Number(cfg.prefs.shpFps))) state.prefs.shpFps = Number(cfg.prefs.shpFps);
-                if (typeof cfg.prefs.shpLoop === 'boolean') state.prefs.shpLoop = cfg.prefs.shpLoop;
-                if (typeof cfg.prefs.shpRemapId === 'string' && okRemap.has(cfg.prefs.shpRemapId.toLowerCase())) {
-                    state.prefs.shpRemapId = cfg.prefs.shpRemapId.toLowerCase();
-                }
-                if (typeof cfg.prefs.shpShadowMode === 'string' && okShadow.has(cfg.prefs.shpShadowMode)) {
-                    state.prefs.shpShadowMode = cfg.prefs.shpShadowMode;
-                }
-                if (typeof cfg.prefs.shpLastTheatre === 'string' && okTheatre.has(cfg.prefs.shpLastTheatre.toLowerCase())) {
-                    state.prefs.shpLastTheatre = cfg.prefs.shpLastTheatre.toLowerCase();
-                }
-                if (typeof cfg.prefs.shpEdZoom === 'string' && okZoom.has(cfg.prefs.shpEdZoom.toLowerCase())) {
-                    state.prefs.shpEdZoom = cfg.prefs.shpEdZoom.toLowerCase();
-                }
-                if (typeof cfg.prefs.shpEdBgMode === 'string' && okBg.has(cfg.prefs.shpEdBgMode.toLowerCase())) {
-                    state.prefs.shpEdBgMode = cfg.prefs.shpEdBgMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.shpEdTransparentZero === 'boolean') state.prefs.shpEdTransparentZero = cfg.prefs.shpEdTransparentZero;
-                if (typeof cfg.prefs.shpEdShowGrid === 'boolean') state.prefs.shpEdShowGrid = cfg.prefs.shpEdShowGrid;
-                if (typeof cfg.prefs.shpEdShowCrosshair === 'boolean') state.prefs.shpEdShowCrosshair = cfg.prefs.shpEdShowCrosshair;
-                if (typeof cfg.prefs.shpEdShowBbox === 'boolean') state.prefs.shpEdShowBbox = cfg.prefs.shpEdShowBbox;
-                if (typeof cfg.prefs.shpEdRemapId === 'string' && okRemap.has(cfg.prefs.shpEdRemapId.toLowerCase())) {
-                    state.prefs.shpEdRemapId = cfg.prefs.shpEdRemapId.toLowerCase();
-                }
-                if (typeof cfg.prefs.shpEdShadowMode === 'string' && okShadow.has(cfg.prefs.shpEdShadowMode)) {
-                    state.prefs.shpEdShadowMode = cfg.prefs.shpEdShadowMode;
-                }
-                if (okFps.has(Number(cfg.prefs.shpEdFps))) state.prefs.shpEdFps = Number(cfg.prefs.shpEdFps);
-                if (typeof cfg.prefs.shpEdLoop === 'boolean') state.prefs.shpEdLoop = cfg.prefs.shpEdLoop;
-                if (cfg.prefs.imgZoomMode === 'fit' || cfg.prefs.imgZoomMode === 'manual') {
-                    state.prefs.imgZoomMode = cfg.prefs.imgZoomMode;
-                }
-                if (typeof cfg.prefs.imgZoom === 'number' && Number.isFinite(cfg.prefs.imgZoom)) {
-                    state.prefs.imgZoom = Math.min(16, Math.max(0.125, cfg.prefs.imgZoom));
-                }
-                if (typeof cfg.prefs.imgAlphaOnly === 'boolean') state.prefs.imgAlphaOnly = cfg.prefs.imgAlphaOnly;
-                state.prefs.imgTransparentZero = typeof cfg.prefs.imgTransparentZero === 'boolean'
-                    ? cfg.prefs.imgTransparentZero
-                    : null;
-                if (typeof cfg.prefs.imgProtectRemap === 'boolean') state.prefs.imgProtectRemap = cfg.prefs.imgProtectRemap;
-                state.prefs.imgApplyMode = (typeof cfg.prefs.imgApplyMode === 'string' && okImgMode.has(cfg.prefs.imgApplyMode))
-                    ? cfg.prefs.imgApplyMode
-                    : null;
-                if (typeof cfg.prefs.textWordWrap === 'boolean') state.prefs.textWordWrap = cfg.prefs.textWordWrap;
-                const okTextSyntax = new Set(['auto', 'ini', 'plain']);
-                if (typeof cfg.prefs.textSyntaxMode === 'string' && okTextSyntax.has(cfg.prefs.textSyntaxMode.toLowerCase())) {
-                    state.prefs.textSyntaxMode = cfg.prefs.textSyntaxMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.textReadOnly === 'boolean') state.prefs.textReadOnly = cfg.prefs.textReadOnly;
-                if (typeof cfg.prefs.hexReadOnly === 'boolean') state.prefs.hexReadOnly = cfg.prefs.hexReadOnly;
-                const okVxlView = new Set(['color', 'normals', 'depth', 'sections', 'shadow']);
-                const okVxlNormal = new Set(['file', 'computed', 'flat']);
-                const okVxlGrid = new Set(['off', 'ts', 'ra2']);
-                const okVxlFrame = new Set(['world', 'camera']);
-                const okVxlAo = new Set(['off', 'contact', 'raycast']);
-                if (typeof cfg.prefs.vxlBgMode === 'string' && okBg.has(cfg.prefs.vxlBgMode.toLowerCase())) {
-                    state.prefs.vxlBgMode = cfg.prefs.vxlBgMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.vxlRemapId === 'string' && okRemap.has(cfg.prefs.vxlRemapId.toLowerCase())) {
-                    state.prefs.vxlRemapId = cfg.prefs.vxlRemapId.toLowerCase();
-                }
-                if (typeof cfg.prefs.vxlViewMode === 'string' && okVxlView.has(cfg.prefs.vxlViewMode.toLowerCase())) {
-                    state.prefs.vxlViewMode = cfg.prefs.vxlViewMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.vxlNormalSource === 'string' && okVxlNormal.has(cfg.prefs.vxlNormalSource.toLowerCase())) {
-                    state.prefs.vxlNormalSource = cfg.prefs.vxlNormalSource.toLowerCase();
-                }
-                if (typeof cfg.prefs.vxlUseVpl === 'boolean') state.prefs.vxlUseVpl = cfg.prefs.vxlUseVpl;
-                if (typeof cfg.prefs.vxlAutoParts === 'boolean') state.prefs.vxlAutoParts = cfg.prefs.vxlAutoParts;
-                if (typeof cfg.prefs.vxlShowShadow === 'boolean') state.prefs.vxlShowShadow = cfg.prefs.vxlShowShadow;
-                if (typeof cfg.prefs.vxlShowAxes === 'boolean') state.prefs.vxlShowAxes = cfg.prefs.vxlShowAxes;
-                if (typeof cfg.prefs.vxlShowBbox === 'boolean') state.prefs.vxlShowBbox = cfg.prefs.vxlShowBbox;
-                if (typeof cfg.prefs.vxlIsoGrid === 'string' && okVxlGrid.has(cfg.prefs.vxlIsoGrid.toLowerCase())) {
-                    state.prefs.vxlIsoGrid = cfg.prefs.vxlIsoGrid.toLowerCase();
-                }
-                if (typeof cfg.prefs.vxlLightFrame === 'string' && okVxlFrame.has(cfg.prefs.vxlLightFrame.toLowerCase())) {
-                    state.prefs.vxlLightFrame = cfg.prefs.vxlLightFrame.toLowerCase();
-                }
-                if (typeof cfg.prefs.vxlLightAz === 'number' && Number.isFinite(cfg.prefs.vxlLightAz)) {
-                    state.prefs.vxlLightAz = Math.min(360, Math.max(-180, Math.round(cfg.prefs.vxlLightAz)));
-                }
-                if (typeof cfg.prefs.vxlLightEl === 'number' && Number.isFinite(cfg.prefs.vxlLightEl)) {
-                    state.prefs.vxlLightEl = Math.min(90, Math.max(-90, Math.round(cfg.prefs.vxlLightEl)));
-                }
-                if (typeof cfg.prefs.vxlAmbient === 'number' && Number.isFinite(cfg.prefs.vxlAmbient)) {
-                    state.prefs.vxlAmbient = Math.min(100, Math.max(0, Math.round(cfg.prefs.vxlAmbient)));
-                }
-                if (typeof cfg.prefs.vxlDiffuse === 'number' && Number.isFinite(cfg.prefs.vxlDiffuse)) {
-                    state.prefs.vxlDiffuse = Math.min(100, Math.max(0, Math.round(cfg.prefs.vxlDiffuse)));
-                }
-                if (typeof cfg.prefs.vxlSpecular === 'number' && Number.isFinite(cfg.prefs.vxlSpecular)) {
-                    state.prefs.vxlSpecular = Math.min(100, Math.max(0, Math.round(cfg.prefs.vxlSpecular)));
-                }
-                if (typeof cfg.prefs.vxlAoMode === 'string' && okVxlAo.has(cfg.prefs.vxlAoMode.toLowerCase())) {
-                    state.prefs.vxlAoMode = cfg.prefs.vxlAoMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.vxlAoStrength === 'number' && Number.isFinite(cfg.prefs.vxlAoStrength)) {
-                    state.prefs.vxlAoStrength = Math.min(100, Math.max(0, Math.round(cfg.prefs.vxlAoStrength)));
-                }
-                if (typeof cfg.prefs.vxlFps === 'number' && Number.isFinite(cfg.prefs.vxlFps)) {
-                    state.prefs.vxlFps = Math.min(60, Math.max(1, Math.round(cfg.prefs.vxlFps)));
-                }
-                if (typeof cfg.prefs.vxlLoop === 'boolean') state.prefs.vxlLoop = cfg.prefs.vxlLoop;
-                if (typeof cfg.prefs.vxlInterpolateHva === 'boolean') state.prefs.vxlInterpolateHva = cfg.prefs.vxlInterpolateHva;
-                const okCsfPageSize = new Set([50, 100, 250, 500]);
-                const okCsfSort = new Set(['binary', 'label_asc', 'label_desc', 'value_asc', 'conflicts']);
-                const okCsfScope = new Set(['all', 'label', 'value', 'sound']);
-                if (okCsfPageSize.has(Number(cfg.prefs.csfPageSize))) {
-                    state.prefs.csfPageSize = Number(cfg.prefs.csfPageSize);
-                }
-                if (typeof cfg.prefs.csfSortMode === 'string' && okCsfSort.has(cfg.prefs.csfSortMode.toLowerCase())) {
-                    state.prefs.csfSortMode = cfg.prefs.csfSortMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.csfSearchScope === 'string' && okCsfScope.has(cfg.prefs.csfSearchScope.toLowerCase())) {
-                    state.prefs.csfSearchScope = cfg.prefs.csfSearchScope.toLowerCase();
-                }
-                if (typeof cfg.prefs.csfCaseSensitive === 'boolean') state.prefs.csfCaseSensitive = cfg.prefs.csfCaseSensitive;
-                if (typeof cfg.prefs.csfRegex === 'boolean') state.prefs.csfRegex = cfg.prefs.csfRegex;
-                const okTmpView = new Set(['normal', 'placeholders', 'zdata', 'real_zdata', 'depth_audit', 'height', 'land_type', 'radar']);
-                const okTmpGridStyle = new Set(['none', 'light', 'dark']);
-                if (typeof cfg.prefs.tmpViewMode === 'string') {
-                    const tv = cfg.prefs.tmpViewMode.trim().toLowerCase();
-                    if (tv === 'extra_only') {
-                        state.prefs.tmpViewMode = 'normal';
-                    } else if (okTmpView.has(tv)) {
-                        state.prefs.tmpViewMode = tv;
-                    }
-                }
-                if (typeof cfg.prefs.tmpZoom === 'string' && okZoom.has(cfg.prefs.tmpZoom.toLowerCase())) {
-                    state.prefs.tmpZoom = cfg.prefs.tmpZoom.toLowerCase();
-                }
-                if (typeof cfg.prefs.tmpBgMode === 'string' && okBg.has(cfg.prefs.tmpBgMode.toLowerCase())) {
-                    state.prefs.tmpBgMode = cfg.prefs.tmpBgMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.tmpShowExtra === 'boolean') state.prefs.tmpShowExtra = cfg.prefs.tmpShowExtra;
-                if (typeof cfg.prefs.tmpShowGrid === 'boolean') state.prefs.tmpShowGrid = cfg.prefs.tmpShowGrid;
-                if (typeof cfg.prefs.tmpShowEmpty === 'boolean') state.prefs.tmpShowEmpty = cfg.prefs.tmpShowEmpty;
-                if (typeof cfg.prefs.tmpGridStyle === 'string' && okTmpGridStyle.has(cfg.prefs.tmpGridStyle.trim().toLowerCase())) {
-                    state.prefs.tmpGridStyle = cfg.prefs.tmpGridStyle.trim().toLowerCase();
-                }
-                if (typeof cfg.prefs.tmpFlatCells === 'boolean') state.prefs.tmpFlatCells = cfg.prefs.tmpFlatCells;
-                if (typeof cfg.prefs.tmpBondSelection === 'boolean') state.prefs.tmpBondSelection = cfg.prefs.tmpBondSelection;
-                const okMapTab = new Set(['preview', 'ini']);
-                const okMapMode = new Set(['auto', 'embedded', 'terrain']);
-                const okMapCrop = new Set(['local', 'full']);
-                if (typeof cfg.prefs.mapDefaultTab === 'string' && okMapTab.has(cfg.prefs.mapDefaultTab.toLowerCase())) {
-                    state.prefs.mapDefaultTab = cfg.prefs.mapDefaultTab.toLowerCase();
-                }
-                if (typeof cfg.prefs.mapPreviewMode === 'string') {
-                    const mm = cfg.prefs.mapPreviewMode.trim().toLowerCase();
-                    if (mm === 'minimap' || mm === 'hd_terrain') {
-                        state.prefs.mapPreviewMode = 'terrain';
-                    } else if (okMapMode.has(mm)) {
-                        state.prefs.mapPreviewMode = mm;
-                    }
-                }
-                if (typeof cfg.prefs.mapCropMode === 'string' && okMapCrop.has(cfg.prefs.mapCropMode.toLowerCase())) {
-                    state.prefs.mapCropMode = cfg.prefs.mapCropMode.toLowerCase();
-                }
-                if (typeof cfg.prefs.mapShowMarkers === 'boolean') state.prefs.mapShowMarkers = cfg.prefs.mapShowMarkers;
-                if (typeof cfg.prefs.mapShowLighting === 'boolean') state.prefs.mapShowLighting = cfg.prefs.mapShowLighting;
-                if (typeof cfg.prefs.mapShowOverlays === 'boolean') state.prefs.mapShowOverlays = cfg.prefs.mapShowOverlays;
-                if (typeof cfg.prefs.mapShowSmudges === 'boolean') state.prefs.mapShowSmudges = cfg.prefs.mapShowSmudges;
-                if (typeof cfg.prefs.mapShowObjects === 'boolean') state.prefs.mapShowObjects = cfg.prefs.mapShowObjects;
-                if (typeof cfg.prefs.mapShowShadows === 'boolean') state.prefs.mapShowShadows = cfg.prefs.mapShowShadows;
-                if (typeof cfg.prefs.mapShowAlphaLights === 'boolean') state.prefs.mapShowAlphaLights = cfg.prefs.mapShowAlphaLights;
-                if (typeof cfg.prefs.mapBgMode === 'string' && okBg.has(cfg.prefs.mapBgMode.toLowerCase())) {
-                    state.prefs.mapBgMode = cfg.prefs.mapBgMode.toLowerCase();
-                }
-                state.prefs.lastDestLocation = _stateSanitizeRememberedDest(cfg.prefs.lastDestLocation);
-                state.prefs.dialogPrefs = _stateSanitizeDialogPrefs(cfg.prefs.dialogPrefs);
-                _stateViewerPalHydrated.clear();
-                if (Array.isArray(cfg.prefs.columnOrder) && cfg.prefs.columnOrder.length > 0) {
-                    state.prefs.columnOrder = normalizeColumnOrder(cfg.prefs.columnOrder);
-                } else {
-                    state.prefs.columnOrder = DEFAULT_COLUMN_ORDER.slice();
-                }
-            }
-
-            if (cfg.shortcuts && typeof cfg.shortcuts === 'object' && !Array.isArray(cfg.shortcuts)) {
-                state.shortcuts = _stateSanitizeShortcuts(cfg.shortcuts);
-            } else {
-                state.shortcuts = {};
-            }
-
-            const rawPipLoad = (cfg.pip && typeof cfg.pip === 'object')
-                ? cfg.pip
-                : (cfg.prefs && cfg.prefs.pip && typeof cfg.prefs.pip === 'object' ? cfg.prefs.pip : null);
-            if (rawPipLoad) {
-                const clampPip = (v, fb) => {
-                    if (typeof v !== 'number' || !Number.isFinite(v)) return fb;
-                    const t = Math.trunc(v);
-                    if (t < 0) return -1;
-                    if (t > 9999) return 9999;
-                    return t === 0 ? 0 : t;
-                };
-                if (typeof rawPipLoad.limitPolicy === 'string') {
-                    state.prefs.pip.limitPolicy = rawPipLoad.limitPolicy.trim().toLowerCase() === 'warn'
-                        ? 'warn'
-                        : 'replaceOldest';
-                }
-                if (typeof rawPipLoad.autoPauseAudio === 'boolean') {
-                    state.prefs.pip.autoPauseAudio = rawPipLoad.autoPauseAudio;
-                }
-                state.prefs.pip.video = clampPip(rawPipLoad.video, 1);
-                state.prefs.pip.audio = clampPip(rawPipLoad.audio, 1);
-                state.prefs.pip.vxl = clampPip(rawPipLoad.vxl, 2);
-                state.prefs.pip.hvaVpl = clampPip(rawPipLoad.hvaVpl, 2);
-                state.prefs.pip.shp = clampPip(rawPipLoad.shp, 4);
-                state.prefs.pip.tmp = clampPip(rawPipLoad.tmp, 4);
-                state.prefs.pip.map = clampPip(rawPipLoad.map, 2);
-                state.prefs.pip.image = clampPip(rawPipLoad.image, 4);
-                state.prefs.pip.palette = clampPip(rawPipLoad.palette, 4);
-                state.prefs.pip.font = clampPip(rawPipLoad.font, 2);
-                state.prefs.pip.csf = clampPip(rawPipLoad.csf, 2);
-                state.prefs.pip.text = clampPip(rawPipLoad.text, 4);
-                state.prefs.pip.hex = clampPip(rawPipLoad.hex, 2);
-                state.prefs.pip.archive = clampPip(rawPipLoad.archive, 2);
-            }
-
-            if (Array.isArray(cfg.searchHistory)) {
-                state.searchHistory = cfg.searchHistory.map((item) => ({
-                    id: String(item.id || _stateNextId('hist')),
-                    query: String(item.query || ''),
-                    useRegex: !!item.useRegex,
-                    includeNestedMix: item.includeNestedMix !== false,
-                    favorite: !!item.favorite,
-                    timestamp: Number(item.timestamp) || Date.now(),
-                    scopes: Array.isArray(item.scopes) ? item.scopes.map(_stateCloneScope).filter(Boolean) : []
-                }));
-            }
-
-            if (Array.isArray(cfg.scopePresets)) {
-                state.scopePresets = cfg.scopePresets.map((preset) => ({
-                    id: String(preset.id || _stateNextId('preset')),
-                    name: String(preset.name || 'Preset'),
-                    scopes: Array.isArray(preset.scopes) ? preset.scopes.map(_stateCloneScope).filter(Boolean) : []
-                }));
-            }
-
-            if (Array.isArray(cfg.gameProfiles)) {
-                const validGames = new Set(['td', 'ra1', 'ts', 'ra2', 'yr', 'other']);
-                state.gameProfiles = cfg.gameProfiles
-                    .filter((p) => p && typeof p.path === 'string' && p.path.trim().length > 0)
-                    .map((prof) => ({
-                        id: String(prof.id || _stateNextId('prof')),
-                        name: String(prof.name || 'Profile'),
-                        path: String(prof.path || ''),
-                        game: validGames.has(String(prof.game || '').toLowerCase()) ? String(prof.game).toLowerCase() : 'other',
-                        isMod: !!prof.isMod,
-                        source: prof.source === 'detected' ? 'detected' : 'custom',
-                        favorite: !!prof.favorite
-                    }));
-            }
-
-            if (Array.isArray(cfg.favoritePalettes)) {
-                state.favoritePalettes = cfg.favoritePalettes
-                    .map(_stateCleanFavoritePalette)
-                    .filter(Boolean);
-            }
-
-            if (cfg.session && typeof cfg.session === 'object') {
-                const loadedTabs = Array.isArray(cfg.session.tabs)
-                    ? cfg.session.tabs.map(_stateCleanSavedTabSession).filter(Boolean)
-                    : [];
-                const rawIdx = Number(cfg.session.activeTabIndex);
-                const activeTabIndex = Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < loadedTabs.length
-                    ? rawIdx
-                    : 0;
-                state.session = {
-                    activeTabIndex,
-                    tabs: loadedTabs
-                };
-            }
+            _stateApplyConfigObject(cfg, { applySession: true });
         }
     } catch (err) {
         console.warn('[state] Failed to load Advanced-MIX-Editor.ini:', err);
@@ -1265,6 +1292,67 @@ export async function loadPersistedState() {
     return state;
 }
 
+export function applyExternalConfigUpdate(cfg) {
+    if (!cfg || typeof cfg !== 'object') {
+        return { applied: false, languageChanged: false };
+    }
+    const rev = Number(cfg.revision);
+    if (Number.isFinite(rev) && rev > 0 && rev <= _stateConfigRevision) {
+        return { applied: false, languageChanged: false };
+    }
+    const res = _stateApplyConfigObject(cfg, { applySession: false });
+    return { applied: true, languageChanged: !!res.languageChanged };
+}
+
+function _stateRunSerializedSave() {
+    if (_stateSaveInFlight) {
+        _stateSaveQueued = true;
+        return new Promise((resolve) => {
+            _stateSaveQueuedResolvers.push(resolve);
+        });
+    }
+
+    const run = async () => {
+        try {
+            let keepGoing = true;
+            while (keepGoing) {
+                _stateSaveQueued = false;
+                const batchResolvers = _stateSaveQueuedResolvers;
+                _stateSaveQueuedResolvers = [];
+
+                const payload = _stateBuildConfigPayload();
+                try {
+                    const savedCfg = await api.saveAppConfig(payload);
+                    if (savedCfg && typeof savedCfg === 'object') {
+                        const nextRev = Number(savedCfg.revision);
+                        if (Number.isFinite(nextRev) && nextRev > _stateConfigRevision) {
+                            _stateConfigRevision = Math.floor(nextRev);
+                        }
+                        if (savedCfg.staleMerged && !_stateSaveQueued) {
+                            const res = _stateApplyConfigObject(savedCfg, { applySession: false });
+                            if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+                                window.dispatchEvent(new CustomEvent('ame:external-config-applied', { detail: res }));
+                            }
+                        }
+                    }
+                } catch (err) {
+                    console.warn('[state] Failed to save Advanced-MIX-Editor.ini:', err);
+                }
+
+                for (let i = 0; i < batchResolvers.length; i++) {
+                    batchResolvers[i]();
+                }
+                keepGoing = _stateSaveQueued;
+            }
+        } finally {
+            _stateSaveInFlight = null;
+        }
+    };
+
+    _stateSaveInFlight = run();
+    return _stateSaveInFlight;
+}
+
 export function savePersistedState(immediate = false) {
     if (!isNativeApp()) return Promise.resolve();
     if (typeof document !== 'undefined' && document.body && document.body.classList.contains('ame-pip-host')) {
@@ -1273,10 +1361,7 @@ export function savePersistedState(immediate = false) {
 
     const flush = () => {
         _stateSaveTimer = null;
-        const payload = _stateBuildConfigPayload();
-        return api.saveAppConfig(payload).catch((err) => {
-            console.warn('[state] Failed to save Advanced-MIX-Editor.ini:', err);
-        });
+        return _stateRunSerializedSave();
     };
 
     if (_stateSaveTimer) {

@@ -501,7 +501,7 @@ def build_desktop():
 
 
 if __name__ == '__main__':
-    print('=== Advanced MIX Editor v1.0.0 — Desktop Build ===')
+    print('=== Advanced MIX Editor v1.0.1 — Desktop Build ===')
     ensure_gmd_data()
     ensure_icons()
     assemble_desktop_dist()

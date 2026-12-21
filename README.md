@@ -75,7 +75,7 @@ Every built-in inspector runs natively inside the **Inspector** drawer or as a d
 
 Download the latest ready-to-run build from [**GitHub Releases**](https://github.com/FS-21/Advanced-MIX-Editor/releases/latest):
 
-- **Windows:** Standalone portable `Advanced-MIX-Editor.exe` or `Advanced-MIX-Editor-windows-x64.zip` (zero installer or runtime dependencies).
+- **Windows:** Standalone portable `Advanced-MIX-Editor.exe` or `Advanced-MIX-Editor.zip` (zero installer or runtime dependencies).
 - **Linux:** `.AppImage`, `.deb`, and `.rpm` packages.
 - **macOS:** `.dmg` application bundle.
 

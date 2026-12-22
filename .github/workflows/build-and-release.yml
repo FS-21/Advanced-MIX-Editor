@@ -183,4 +183,8 @@ jobs:
           gh release delete "${{ github.ref_name }}" -y
         fi
         echo "Creating clean release for ${{ github.ref_name }}..."
-        gh release create "${{ github.ref_name }}" release-assets/* --title "Release ${{ github.ref_name }}" --generate-notes
+        if [[ "${{ github.ref_name }}" == *-* ]]; then
+          gh release create "${{ github.ref_name }}" release-assets/* --title "Release ${{ github.ref_name }}" --generate-notes --prerelease
+        else
+          gh release create "${{ github.ref_name }}" release-assets/* --title "Release ${{ github.ref_name }}" --generate-notes --latest
+        fi

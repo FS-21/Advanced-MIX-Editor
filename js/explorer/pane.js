@@ -93,6 +93,7 @@ import { buildScopeFromLocation, handleInternalDropOnSearch } from './search.js'
 
 const _paneElements = new Map(); // paneId -> HTMLElement
 const _paneLoadTokens = new Map(); // paneId -> incremental request counter
+const _paneHostBindings = new WeakMap(); // paneEl -> { pane, tab }
 
 function _paneGetGameShort(gameId) {
     const g = String(gameId || '').toLowerCase();
@@ -2381,16 +2382,14 @@ export function renderPane(pane, paneEl, tab) {
         <div class="file-table-wrap"></div>
     `;
 
+    const alreadyBound = _paneHostBindings.has(paneEl);
+    _paneHostBindings.set(paneEl, { pane, tab });
+
     const headerEl = paneEl.querySelector('.pane-header');
     _panePopulateHeader(pane, headerEl, tab);
     _paneSyncStaleBanner(pane, paneEl);
     _paneSyncAnomalyBanner(pane, paneEl);
     _paneRenderTableArea(pane, paneEl, tab);
-
-    // Pane click activates pane
-    paneEl.addEventListener('mousedown', () => {
-        _paneActivateForTab(pane, tab);
-    });
 
     // Track scroll position so switching tabs / toggling split restores exact scroll
     const wrap = paneEl.querySelector('.file-table-wrap');
@@ -2451,6 +2450,7 @@ export function renderPane(pane, paneEl, tab) {
                 const entries = _paneGetSortedFilteredEntries(pane);
                 if (entries.length > 0) {
                     e.preventDefault();
+                    e.stopPropagation();
                     const firstKey = getPaneEntryKey(entries[0]);
                     pane.selectedKeys.clear();
                     pane.selectedKeys.add(firstKey);
@@ -2479,66 +2479,77 @@ export function renderPane(pane, paneEl, tab) {
         });
     }
 
-    // Keyboard navigation inside pane
-    paneEl.addEventListener('keydown', (e) => {
-        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) {
-            return;
-        }
-        const entries = _paneGetSortedFilteredEntries(pane);
+    // Bind host-level pane listeners once per DOM element so re-renders never stack handlers
+    if (!alreadyBound) {
+        paneEl.addEventListener('mousedown', () => {
+            const binding = _paneHostBindings.get(paneEl);
+            if (!binding) return;
+            _paneActivateForTab(binding.pane, binding.tab);
+        });
 
-        if (e.key === 'Enter' && !e.altKey) {
-            const selected = getSelectedEntries(pane);
-            if (
-                selected.length === 1 &&
-                (selected[0].isDir || selected[0].isMix || (!isBagLocation(pane.location) && isBagFileEntry(selected[0])) || findViewerForEntry(selected[0], pane))
-            ) {
-                e.preventDefault();
-                openPaneEntry(pane, selected[0], e.ctrlKey);
+        paneEl.addEventListener('keydown', (e) => {
+            if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) {
+                return;
             }
-        } else if (!isHotkeyRecording() && matchesHotkey('nav-up', e)) {
-            if (pane.parentLocation) {
-                e.preventDefault();
-                e.stopPropagation();
-                navigatePaneUp(pane);
-            }
-        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
-            if (entries.length === 0) return;
-            e.preventDefault();
-            const keys = entries.map(getPaneEntryKey);
-            let curIdx = pane.focusedKey ? keys.indexOf(pane.focusedKey) : -1;
-            if (curIdx < 0 && pane.selectedKeys.size > 0) {
-                const firstSel = Array.from(pane.selectedKeys)[0];
-                curIdx = keys.indexOf(firstSel);
-            }
+            const binding = _paneHostBindings.get(paneEl);
+            if (!binding) return;
+            const curPane = binding.pane;
+            const entries = _paneGetSortedFilteredEntries(curPane);
 
-            let nextIdx = curIdx;
-            if (e.key === 'ArrowDown') nextIdx = curIdx < 0 ? 0 : Math.min(entries.length - 1, curIdx + 1);
-            else if (e.key === 'ArrowUp') nextIdx = curIdx < 0 ? entries.length - 1 : Math.max(0, curIdx - 1);
-            else if (e.key === 'Home') nextIdx = 0;
-            else if (e.key === 'End') nextIdx = entries.length - 1;
-
-            const nextKey = keys[nextIdx];
-            if (e.shiftKey && pane.lastClickedKey) {
-                const anchorIdx = keys.indexOf(pane.lastClickedKey);
-                if (anchorIdx >= 0) {
-                    pane.selectedKeys.clear();
-                    const lo = Math.min(anchorIdx, nextIdx);
-                    const hi = Math.max(anchorIdx, nextIdx);
-                    for (let i = lo; i <= hi; i++) pane.selectedKeys.add(keys[i]);
+            if (e.key === 'Enter' && !e.altKey) {
+                const selected = getSelectedEntries(curPane);
+                if (
+                    selected.length === 1 &&
+                    (selected[0].isDir || selected[0].isMix || (!isBagLocation(curPane.location) && isBagFileEntry(selected[0])) || findViewerForEntry(selected[0], curPane))
+                ) {
+                    e.preventDefault();
+                    openPaneEntry(curPane, selected[0], e.ctrlKey);
                 }
-            } else {
-                pane.selectedKeys.clear();
-                pane.selectedKeys.add(nextKey);
-                pane.lastClickedKey = nextKey;
+            } else if (!isHotkeyRecording() && matchesHotkey('nav-up', e)) {
+                if (curPane.parentLocation) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    navigatePaneUp(curPane);
+                }
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+                if (entries.length === 0) return;
+                e.preventDefault();
+                const keys = entries.map(getPaneEntryKey);
+                let curIdx = curPane.focusedKey ? keys.indexOf(curPane.focusedKey) : -1;
+                if (curIdx < 0 && curPane.selectedKeys.size > 0) {
+                    const firstSel = Array.from(curPane.selectedKeys)[0];
+                    curIdx = keys.indexOf(firstSel);
+                }
+
+                let nextIdx = curIdx;
+                if (e.key === 'ArrowDown') nextIdx = curIdx < 0 ? 0 : Math.min(entries.length - 1, curIdx + 1);
+                else if (e.key === 'ArrowUp') nextIdx = curIdx < 0 ? entries.length - 1 : Math.max(0, curIdx - 1);
+                else if (e.key === 'Home') nextIdx = 0;
+                else if (e.key === 'End') nextIdx = entries.length - 1;
+
+                const nextKey = keys[nextIdx];
+                if (e.shiftKey && curPane.lastClickedKey) {
+                    const anchorIdx = keys.indexOf(curPane.lastClickedKey);
+                    if (anchorIdx >= 0) {
+                        curPane.selectedKeys.clear();
+                        const lo = Math.min(anchorIdx, nextIdx);
+                        const hi = Math.max(anchorIdx, nextIdx);
+                        for (let i = lo; i <= hi; i++) curPane.selectedKeys.add(keys[i]);
+                    }
+                } else {
+                    curPane.selectedKeys.clear();
+                    curPane.selectedKeys.add(nextKey);
+                    curPane.lastClickedKey = nextKey;
+                }
+                curPane.focusedKey = nextKey;
+                _paneSyncRowSelectionClasses(curPane, paneEl);
+                _paneScrollKeyIntoView(paneEl, nextKey);
+                updateStatusBar();
+                updateToolbarState();
+                renderInspectorSlot(curPane);
             }
-            pane.focusedKey = nextKey;
-            _paneSyncRowSelectionClasses(pane, paneEl);
-            _paneScrollKeyIntoView(paneEl, nextKey);
-            updateStatusBar();
-            updateToolbarState();
-            renderInspectorSlot(pane);
-        }
-    });
+        });
+    }
 
     refreshTooltips(paneEl);
 }

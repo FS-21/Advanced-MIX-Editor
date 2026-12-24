@@ -16,6 +16,7 @@ import {
 } from '../core/constants.js';
 import { api } from '../core/native_bridge.js';
 import { t, getCurrentLanguage } from '../i18n/index.js';
+import { getActionTooltip, getPalettePillTooltip } from '../core/hotkeys.js';
 import {
     state,
     cloneLocation,
@@ -28,6 +29,8 @@ import {
     getPartnerPane,
     formatBytes,
     savePersistedState,
+    getDialogPref,
+    saveDialogPref,
     paletteTargetKey,
     rememberViewerPalette,
     clearRememberedViewerPalette,
@@ -70,7 +73,8 @@ import {
     showHvaEditDialog,
     showVxlBatchAuditDialog,
     showVxlProgressModal,
-    showCreateVplDialog
+    showCreateVplDialog,
+    showVxlImportSectionsDialog
 } from '../dialogs/vxl_dialogs.js';
 import {
     joinDiskPath,
@@ -274,6 +278,77 @@ function _vxlvIsVplEntry(entry, pane = null) {
     if (pane && isBagLocation(pane.location)) return false;
     if (String(entry.fileType || '').toUpperCase() === 'VPL') return true;
     return VPL_EXTENSIONS.has(_vxlvExtNoDot(entry.name));
+}
+
+function _vxlvReadSectionToolsPrefs() {
+    const raw = getDialogPref('vxlSectionTools', {
+        syncHva: true,
+        autoReadTurretOffset: false
+    });
+    return {
+        syncHva: raw && raw.syncHva !== false,
+        autoReadTurretOffset: Boolean(raw && raw.autoReadTurretOffset === true)
+    };
+}
+
+function _vxlvSaveSectionToolsPrefs(patch) {
+    const cur = _vxlvReadSectionToolsPrefs();
+    const next = Object.assign({}, cur, patch || {});
+    saveDialogPref('vxlSectionTools', next);
+    return next;
+}
+
+function _vxlvCollectCandidateVxlSources(pane, currentEntry, currentTarget, assembly) {
+    const out = [];
+    const seen = new Set();
+    const selfKey = _vxlvTargetKey(currentTarget);
+    if (selfKey) seen.add(selfKey);
+
+    const pushCandidate = (name, originLabel, targetObj, loc) => {
+        if (!name || !targetObj) return;
+        const k = _vxlvTargetKey(targetObj);
+        if (!k || seen.has(k)) return;
+        seen.add(k);
+        out.push({
+            name,
+            originLabel,
+            label: originLabel ? `${name} (${originLabel})` : name,
+            target: targetObj,
+            location: loc ? cloneLocation(loc) : null
+        });
+    };
+
+    if (assembly && Array.isArray(assembly.parts)) {
+        assembly.parts.forEach((pt, idx) => {
+            if (idx === 0 || !pt || !pt.target) return;
+            const resolved = _vxlvResolveTargetDest(pt.target, pt.name);
+            pushCandidate(
+                pt.name,
+                pt.originLabel || pt.role || 'assembly',
+                pt.target,
+                resolved ? resolved.destLocation : pane.location
+            );
+        });
+    }
+
+    const addFromPane = (p, originTag) => {
+        if (!p || !p.location || isBagLocation(p.location) || !Array.isArray(p.entries)) return;
+        const vxls = p.entries
+            .filter((e) => _vxlvIsVxlEntry(e, p))
+            .slice()
+            .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
+        vxls.forEach((e) => {
+            const tgt = _vxlvBuildTarget(p, e);
+            if (tgt) pushCandidate(e.name, originTag, tgt, p.location);
+        });
+    };
+
+    addFromPane(pane, isMixLocation(pane && pane.location) ? t('vxl_imp_origin_same_mix') : t('vxl_imp_origin_same_dir'));
+    const partner = getPartnerPane(pane);
+    if (partner && partner !== pane) {
+        addFromPane(partner, t('vxl_imp_origin_partner'));
+    }
+    return out;
 }
 
 function _vxlvBuildTarget(pane, entry) {
@@ -2295,6 +2370,8 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
     const hasTurret = assembly.parts.some((p) => String(p.role || '').toLowerCase() === 'turret');
     const hasBarrel = assembly.parts.some((p) => String(p.role || '').toLowerCase() === 'barrel');
     const maxFrames = Math.max(1, Number(assembly.maxHvaFrames) || 1);
+    const secToolsPrefs = _vxlvReadSectionToolsPrefs();
+    const isReadOnlyVxlInit = isBagLocation(pane.location);
 
     const fpsOptionsHtml = SHP_FPS_PRESETS.map((f) => (
         `<option value="${f}"${Number(prefs.fps) === f ? ' selected' : ''}>${f} FPS</option>`
@@ -2377,13 +2454,13 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
             <div class="vxl-ws-toolbar">
                 <div class="vxl-ws-toolbar-row">
                     <div class="palette-pill-bar">
-                        <button type="button" class="media-btn media-btn-icon" data-vxl-pal-prev data-tooltip="${escapeHtml(t('mv_btn_pal_prev_tip'))}">◀</button>
-                        <button type="button" class="palette-pill" data-vxl-pal-btn data-tooltip="${escapeHtml(t('tt_shp_palette'))}">
+                        <button type="button" class="media-btn media-btn-icon" data-vxl-pal-prev data-hk-tip-action="palette-prev" data-hk-tip-key="mv_btn_pal_prev_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_prev_tip', 'palette-prev'))}">◀</button>
+                        <button type="button" class="palette-pill" data-vxl-pal-btn data-hk-pal-pill data-hk-pal-fallback="tt_shp_palette" data-hk-pal-path="" data-tooltip="${escapeHtml(getPalettePillTooltip({ defaultTipKey: 'tt_shp_palette' }))}">
                             <span class="palette-strip-mini" data-vxl-pal-strip></span>
                             <span class="palette-pill-name" data-vxl-pal-label>${escapeHtml(palLabelInit)}</span>
                             <span aria-hidden="true">▾</span>
                         </button>
-                        <button type="button" class="media-btn media-btn-icon" data-vxl-pal-next data-tooltip="${escapeHtml(t('mv_btn_pal_next_tip'))}">▶</button>
+                        <button type="button" class="media-btn media-btn-icon" data-vxl-pal-next data-hk-tip-action="palette-next" data-hk-tip-key="mv_btn_pal_next_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_next_tip', 'palette-next'))}">▶</button>
                         <button type="button" class="palette-pin-btn" data-vxl-pal-pin data-tooltip="${escapeHtml(t('mv_btn_pin_tip'))}">${ICONS.pin}</button>
                     </div>
                 </div>
@@ -2450,8 +2527,37 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
 
                     <div class="vxl-ws-pane" ${wsPaneAttr('sections')}>
                         <div class="vxl-parts-list" data-vxl-parts-list></div>
-                        <div class="vxl-ws-resize-pills" data-vxl-sync-names-wrap${primaryPart.hva && primaryPart.hva.target ? '' : ' hidden'}>
-                            <button type="button" class="vxl-chip-btn" data-vxl-sync-names-btn>${ICONS.edit}<span>${escapeHtml(t('vxl_sync_names'))}</span></button>
+                        <div class="vxl-sec-tools" data-vxl-sec-tools>
+                            <div class="vxl-sec-tools-hdr">
+                                <span class="vxl-sec-sel-badge" data-vxl-sec-sel-badge></span>
+                                ${((primaryPart.sections && primaryPart.sections.length) || 0) > 1 ? `
+                                    <button type="button" class="vxl-sec-mini-btn" data-vxl-sec-sel-all data-tooltip="${escapeHtml(t('tt_vxl_sec_select_all'))}">${escapeHtml(t('vxl_imp_btn_all'))}</button>
+                                ` : ''}
+                            </div>
+                            <div class="vxl-sec-tools-row">
+                                <button type="button" class="vxl-chip-btn" data-vxl-sec-act="copy" data-tooltip="${escapeHtml(t('tt_vxl_sec_copy'))}">${ICONS.copy}<span>${escapeHtml(t('vxl_sec_btn_copy'))}</span></button>
+                                ${isReadOnlyVxlInit ? '' : `
+                                    <button type="button" class="vxl-chip-btn" data-vxl-sec-act="paste" disabled data-tooltip="${escapeHtml(t('tt_vxl_sec_paste_empty'))}">${ICONS.paste}<span>${escapeHtml(t('vxl_sec_btn_paste'))}</span></button>
+                                    <button type="button" class="vxl-chip-btn" data-vxl-sec-act="import" data-tooltip="${escapeHtml(t('tt_vxl_sec_import'))}">${ICONS.folderPlus}<span>${escapeHtml(t('vxl_sec_btn_import'))}</span></button>
+                                    <button type="button" class="vxl-chip-btn" data-vxl-sec-act="duplicate" data-tooltip="${escapeHtml(t('tt_vxl_sec_duplicate'))}">${ICONS.duplicate}<span>${escapeHtml(t('vxl_sec_btn_duplicate'))}</span></button>
+                                    <button type="button" class="vxl-chip-btn vxl-chip-icon-only" data-vxl-sec-act="move-up" data-tooltip="${escapeHtml(t('tt_vxl_sec_move_up'))}">${ICONS.chevronUp}</button>
+                                    <button type="button" class="vxl-chip-btn vxl-chip-icon-only" data-vxl-sec-act="move-down" data-tooltip="${escapeHtml(t('tt_vxl_sec_move_down'))}">${ICONS.chevronDown}</button>
+                                    <button type="button" class="vxl-chip-btn vxl-chip-danger" data-vxl-sec-act="delete" data-tooltip="${escapeHtml(t('tt_vxl_sec_delete'))}">${ICONS.trash}<span>${escapeHtml(t('vxl_sec_btn_delete'))}</span></button>
+                                `}
+                            </div>
+                            <div class="vxl-sec-clip-bar" data-vxl-sec-clip-bar hidden>
+                                <span class="vxl-sec-clip-text" data-vxl-sec-clip-text></span>
+                                <button type="button" class="vxl-sec-clip-clear" data-vxl-sec-clip-clear data-tooltip="${escapeHtml(t('tt_vxl_sec_clip_clear'))}">${ICONS.close}</button>
+                            </div>
+                            <div class="vxl-ws-resize-pills vxl-sec-hva-row" data-vxl-sync-names-wrap${primaryPart.hva && primaryPart.hva.target ? '' : ' hidden'}>
+                                ${isReadOnlyVxlInit ? '' : `
+                                    <label class="vxl-sec-sync-hva-chk" data-tooltip="${escapeHtml(t('tt_vxl_sec_sync_hva'))}">
+                                        <input type="checkbox" data-vxl-sec-sync-hva${secToolsPrefs.syncHva ? ' checked' : ''}>
+                                        <span data-vxl-sec-sync-hva-label>${escapeHtml(t('vxl_sec_sync_hva', { name: (primaryPart.hva && primaryPart.hva.name) || '.hva' }))}</span>
+                                    </label>
+                                `}
+                                <button type="button" class="vxl-chip-btn" data-vxl-sync-names-btn>${ICONS.edit}<span>${escapeHtml(t('vxl_sync_names'))}</span></button>
+                            </div>
                         </div>
                         <div class="vxl-ws-resize-card" data-vxl-resize-card hidden>
                             <div class="vxl-ws-group-title" data-vxl-rz-title></div>
@@ -2533,6 +2639,17 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
                                         <span class="vxl-range-val" data-vxl-barl-pitch-val>0°</span>
                                     </div>
                                 ` : ''}
+                                <div class="vxl-tur-offset-row">
+                                    <span class="vxl-tur-offset-lbl" data-tooltip="${escapeHtml(t('tt_vxl_turret_offset'))}">${escapeHtml(t('vxl_turret_offset'))}</span>
+                                    <input type="number" class="vxl-tur-offset-inp" data-vxl-tur-offset min="-2048" max="2048" step="1" value="0">
+                                    <span class="vxl-tur-offset-unit">${escapeHtml(t('vxl_turret_offset_unit'))}</span>
+                                    <button type="button" class="vxl-chip-btn" data-vxl-tur-offset-read data-tooltip="${escapeHtml(t('tt_vxl_turret_offset_read'))}">${escapeHtml(t('vxl_turret_offset_read'))}</button>
+                                    <label class="vxl-tur-offset-auto" data-tooltip="${escapeHtml(t('tt_vxl_turret_offset_auto'))}">
+                                        <input type="checkbox" data-vxl-tur-offset-auto${secToolsPrefs.autoReadTurretOffset ? ' checked' : ''}>
+                                        <span>${escapeHtml(t('vxl_turret_offset_auto'))}</span>
+                                    </label>
+                                </div>
+                                <div class="vxl-tur-offset-src" data-vxl-tur-offset-src hidden></div>
                                 <button type="button" class="vxl-chip-btn" data-vxl-art-reset>${escapeHtml(t('vxl_btn_reset_pose'))}</button>
                             </div>
                         ` : ''}
@@ -2669,7 +2786,10 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
     };
 
     // Initialize WebGL2 renderer with automatic Canvas2D software fallback on context loss
-    const renderer = _vxlvCreateResilientRenderer(canvasEl, prefs, {
+    const renderer = _vxlvCreateResilientRenderer(canvasEl, {
+        ...prefs,
+        defaultCellWidthPx: isTsNormals ? 48 : 60
+    }, {
         isStale,
         onFallback: (nextRenderer, nextCanvas) => {
             hydrateVxlRenderer(nextRenderer);
@@ -2740,9 +2860,9 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
         }
         if (palLabelEl) palLabelEl.textContent = shownName;
         if (palBtn) {
-            palBtn.setAttribute('data-tooltip', shownPal
-                ? t('mv_pill_active_tip', { path: shownPal.fullPathTooltip || shownPal.name })
-                : t('tt_shp_palette'));
+            const palPath = shownPal ? (shownPal.fullPathTooltip || shownPal.name || '') : '';
+            palBtn.setAttribute('data-hk-pal-path', palPath);
+            palBtn.setAttribute('data-tooltip', getPalettePillTooltip({ path: palPath, defaultTipKey: 'tt_shp_palette' }));
         }
         if (palPinBtn) {
             const tab = getActiveTab();
@@ -2820,6 +2940,308 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
     let resizeSecIdx = -1;
     let selectResizeSection = () => {};
     const isReadOnlyVxl = isBagLocation(pane.location);
+    const primarySecCount = Array.isArray(primaryPart.sections) ? primaryPart.sections.length : 0;
+    const selectedSecIndices = new Set(primarySecCount > 0 ? [0] : []);
+    let lastAnchorSecIdx = primarySecCount > 0 ? 0 : -1;
+    let vxlClipSummary = null;
+    let sectionOpBusy = false;
+
+    const secSelBadgeEl = mountEl.querySelector('[data-vxl-sec-sel-badge]');
+    const secSelAllBtn = mountEl.querySelector('[data-vxl-sec-sel-all]');
+    const secCopyBtn = mountEl.querySelector('[data-vxl-sec-act="copy"]');
+    const secPasteBtn = mountEl.querySelector('[data-vxl-sec-act="paste"]');
+    const secImportBtn = mountEl.querySelector('[data-vxl-sec-act="import"]');
+    const secDupBtn = mountEl.querySelector('[data-vxl-sec-act="duplicate"]');
+    const secUpBtn = mountEl.querySelector('[data-vxl-sec-act="move-up"]');
+    const secDownBtn = mountEl.querySelector('[data-vxl-sec-act="move-down"]');
+    const secDelBtn = mountEl.querySelector('[data-vxl-sec-act="delete"]');
+    const secClipBarEl = mountEl.querySelector('[data-vxl-sec-clip-bar]');
+    const secClipTextEl = mountEl.querySelector('[data-vxl-sec-clip-text]');
+    const secClipClearBtn = mountEl.querySelector('[data-vxl-sec-clip-clear]');
+    const secSyncHvaChk = mountEl.querySelector('[data-vxl-sec-sync-hva]');
+    const secSyncHvaLabelEl = mountEl.querySelector('[data-vxl-sec-sync-hva-label]');
+
+    const getSortedSelectedSecs = () => Array.from(selectedSecIndices)
+        .filter((i) => Number.isInteger(i) && i >= 0 && i < primarySecCount)
+        .sort((a, b) => a - b);
+
+    const getCompanionHvaSyncTarget = (overrideBool = null) => {
+        if (isReadOnlyVxl) return null;
+        const want = overrideBool === null
+            ? Boolean(secSyncHvaChk && secSyncHvaChk.checked)
+            : Boolean(overrideBool);
+        if (!want) return null;
+        const hva = primaryPart && primaryPart.hva;
+        if (!hva || !hva.target || hva.target.kind === 'builtinPalette' || hva.target.kind === 'bagEntry') {
+            return null;
+        }
+        return hva.target;
+    };
+
+    const syncSectionToolsUi = () => {
+        const sel = getSortedSelectedSecs();
+        const selCount = sel.length;
+        if (secSelBadgeEl) {
+            if (primarySecCount <= 1) {
+                secSelBadgeEl.textContent = t('vxl_sec_sel_hint_single', { count: primarySecCount });
+            } else {
+                secSelBadgeEl.textContent = t('vxl_sec_sel_count', { selected: selCount, total: primarySecCount });
+            }
+        }
+        if (secSelAllBtn) {
+            secSelAllBtn.textContent = selCount >= primarySecCount ? t('vxl_imp_btn_none') : t('vxl_imp_btn_all');
+        }
+        if (secCopyBtn) secCopyBtn.disabled = sectionOpBusy || selCount === 0;
+        if (secDupBtn) secDupBtn.disabled = sectionOpBusy || isReadOnlyVxl || selCount === 0 || (primarySecCount + selCount > 256);
+        if (secDelBtn) secDelBtn.disabled = sectionOpBusy || isReadOnlyVxl || selCount === 0 || selCount >= primarySecCount;
+        if (secUpBtn) secUpBtn.disabled = sectionOpBusy || isReadOnlyVxl || selCount === 0 || primarySecCount <= 1 || sel[0] <= 0;
+        if (secDownBtn) secDownBtn.disabled = sectionOpBusy || isReadOnlyVxl || selCount === 0 || primarySecCount <= 1 || sel[sel.length - 1] >= primarySecCount - 1;
+        if (secImportBtn) secImportBtn.disabled = sectionOpBusy || isReadOnlyVxl || primarySecCount >= 256;
+        if (secPasteBtn) {
+            const hasClip = !!(vxlClipSummary && vxlClipSummary.sectionCount > 0);
+            secPasteBtn.disabled = sectionOpBusy || isReadOnlyVxl || !hasClip || (primarySecCount + (hasClip ? vxlClipSummary.sectionCount : 0) > 256);
+            if (hasClip) {
+                const previewNames = (vxlClipSummary.sectionNames || []).slice(0, 4).join(', ')
+                    + ((vxlClipSummary.sectionNames || []).length > 4 ? '…' : '');
+                secPasteBtn.setAttribute('data-tooltip', t('tt_vxl_sec_paste_ready', {
+                    count: vxlClipSummary.sectionCount,
+                    source: vxlClipSummary.sourceName,
+                    names: previewNames
+                }));
+            } else {
+                secPasteBtn.setAttribute('data-tooltip', t('tt_vxl_sec_paste_empty'));
+            }
+        }
+        if (secClipBarEl && secClipTextEl) {
+            const hasClip = !!(vxlClipSummary && vxlClipSummary.sectionCount > 0);
+            secClipBarEl.hidden = !hasClip;
+            if (hasClip) {
+                const trackTag = vxlClipSummary.hasHvaTracks ? ' · HVA' : '';
+                secClipTextEl.textContent = `${t('vxl_sec_clip_status', {
+                    count: vxlClipSummary.sectionCount,
+                    source: vxlClipSummary.sourceName
+                })}${trackTag}`;
+            }
+        }
+        if (secSyncHvaLabelEl) {
+            const hName = (primaryPart && primaryPart.hva && primaryPart.hva.name) || '.hva';
+            secSyncHvaLabelEl.textContent = t('vxl_sec_sync_hva', { name: hName });
+        }
+        refreshTooltips(mountEl.querySelector('[data-vxl-sec-tools]') || mountEl);
+    };
+
+    const refreshVxlClipboardState = async () => {
+        try {
+            const info = await api.vxlClipboardInfo();
+            if (isStale()) return;
+            vxlClipSummary = info || null;
+            syncSectionToolsUi();
+        } catch (_) {}
+    };
+
+    const runSectionStructuralEdit = async (op, syncHvaOverride = null) => {
+        if (isReadOnlyVxl || sectionOpBusy) return;
+        sectionOpBusy = true;
+        syncSectionToolsUi();
+        const destLocation = cloneLocation(pane.location);
+        const expectedDestGeneration = isMixLocation(destLocation) ? pane.generation : null;
+        const hvaSyncTarget = getCompanionHvaSyncTarget(syncHvaOverride);
+        try {
+            const res = await api.editVxlFile({
+                target,
+                destLocation,
+                fileName: entry.name,
+                op,
+                conflictPolicy: 'overwrite',
+                expectedDestGeneration,
+                sourcePaneId: pane.id,
+                hvaSyncTarget
+            });
+            if (!(await _vxlvHandleSwapLocked(res, pane))) return;
+            await _vxlvReloadMatchingPanes(destLocation, entry.name);
+            if (res && res.hvaSynced && hvaSyncTarget) {
+                const hDest = _vxlvResolveTargetDest(hvaSyncTarget, res.hvaSavedName || '');
+                if (hDest && hDest.destLocation && !locationsEqual(hDest.destLocation, destLocation)) {
+                    await _vxlvReloadMatchingPanes(hDest.destLocation, null);
+                }
+            }
+            const baseMsg = (res && res.summary) ? `${entry.name}: ${res.summary}` : t('vxl_edit_done', { name: entry.name });
+            const fullMsg = (res && res.hvaSynced && res.hvaSavedName)
+                ? `${baseMsg} (${t('vxl_sec_hva_synced_tag', { name: res.hvaSavedName })})`
+                : baseMsg;
+            showNotification(fullMsg, 'success', 3600);
+            if (!isStale()) renderInspectorSlot(pane, true);
+        } catch (err) {
+            showNotification(err && err.message ? err.message : t('vxl_edit_error'), 'error', 4800);
+        } finally {
+            sectionOpBusy = false;
+            if (!isStale()) syncSectionToolsUi();
+        }
+    };
+
+    if (secSyncHvaChk) {
+        secSyncHvaChk.addEventListener('change', () => {
+            _vxlvSaveSectionToolsPrefs({ syncHva: !!secSyncHvaChk.checked });
+        });
+    }
+    if (secSelAllBtn) {
+        secSelAllBtn.addEventListener('click', () => {
+            const allSelected = selectedSecIndices.size >= primarySecCount;
+            selectedSecIndices.clear();
+            if (!allSelected) {
+                for (let i = 0; i < primarySecCount; i++) selectedSecIndices.add(i);
+            }
+            renderPartsPanel();
+            syncSectionToolsUi();
+        });
+    }
+    if (secCopyBtn) {
+        secCopyBtn.addEventListener('click', async () => {
+            const sel = getSortedSelectedSecs();
+            if (sel.length === 0) return;
+            try {
+                const summary = await api.vxlClipboardCopy({
+                    sessionId,
+                    partIndex: 0,
+                    sectionIndices: sel,
+                    sourceName: entry.name
+                });
+                if (isStale()) return;
+                vxlClipSummary = summary || null;
+                syncSectionToolsUi();
+                showNotification(t('vxl_sec_copied_toast', { count: sel.length, name: entry.name }), 'success', 2600);
+            } catch (err) {
+                showNotification(err && err.message ? err.message : t('vxl_copy_error'), 'error', 4000);
+            }
+        });
+    }
+    if (secClipClearBtn) {
+        secClipClearBtn.addEventListener('click', async () => {
+            try {
+                await api.vxlClipboardClear();
+                if (isStale()) return;
+                vxlClipSummary = null;
+                syncSectionToolsUi();
+            } catch (_) {}
+        });
+    }
+    if (secPasteBtn) {
+        secPasteBtn.addEventListener('click', async () => {
+            if (!vxlClipSummary || !vxlClipSummary.sectionCount) return;
+            const sel = getSortedSelectedSecs();
+            const insertAt = sel.length > 0 ? (sel[sel.length - 1] + 1) : primarySecCount;
+            const srcNorm = Number(vxlClipSummary.sourceNormalType) === 2 ? 2 : 4;
+            const dstNorm = Number(primaryPart.normalType) === 2 ? 2 : 4;
+            await runSectionStructuralEdit({
+                kind: 'pasteSections',
+                insertAt,
+                convertNormals: srcNorm !== dstNorm
+            });
+        });
+    }
+    if (secDupBtn) {
+        secDupBtn.addEventListener('click', async () => {
+            const sel = getSortedSelectedSecs();
+            if (sel.length === 0) return;
+            await runSectionStructuralEdit({
+                kind: 'duplicateSections',
+                sectionIndices: sel
+            });
+        });
+    }
+    const moveSelectedSections = async (delta) => {
+        const sel = getSortedSelectedSecs();
+        if (sel.length === 0 || primarySecCount <= 1) return;
+        const selSet = new Set(sel);
+        const order = Array.from({ length: primarySecCount }, (_, i) => i);
+        let moved = false;
+        if (delta < 0) {
+            for (let i = 1; i < order.length; i++) {
+                if (selSet.has(order[i]) && !selSet.has(order[i - 1])) {
+                    const tmp = order[i - 1];
+                    order[i - 1] = order[i];
+                    order[i] = tmp;
+                    moved = true;
+                }
+            }
+        } else {
+            for (let i = order.length - 2; i >= 0; i--) {
+                if (selSet.has(order[i]) && !selSet.has(order[i + 1])) {
+                    const tmp = order[i + 1];
+                    order[i + 1] = order[i];
+                    order[i] = tmp;
+                    moved = true;
+                }
+            }
+        }
+        if (!moved) return;
+        await runSectionStructuralEdit({ kind: 'reorderSections', order });
+    };
+    if (secUpBtn) secUpBtn.addEventListener('click', () => moveSelectedSections(-1));
+    if (secDownBtn) secDownBtn.addEventListener('click', () => moveSelectedSections(1));
+    if (secDelBtn) {
+        secDelBtn.addEventListener('click', async () => {
+            const sel = getSortedSelectedSecs();
+            if (sel.length === 0 || sel.length >= primarySecCount) return;
+            const secs = Array.isArray(primaryPart.sections) ? primaryPart.sections : [];
+            const names = sel.map((i) => (secs[i] && secs[i].name) || `#${i}`);
+            const willSync = Boolean(getCompanionHvaSyncTarget());
+            const bodyText = willSync
+                ? t('vxl_sec_del_confirm_body_hva', {
+                    count: sel.length,
+                    name: entry.name,
+                    hva: (primaryPart.hva && primaryPart.hva.name) || '.hva'
+                })
+                : t('vxl_sec_del_confirm_body', { count: sel.length, name: entry.name });
+            const confirmed = await _vxlvShowConfirmOverwriteModal({
+                title: t('vxl_sec_del_confirm_title'),
+                bodyText,
+                fileNames: names,
+                confirmLabel: t('vxl_sec_btn_delete')
+            });
+            if (!confirmed || isStale()) return;
+            await runSectionStructuralEdit({
+                kind: 'deleteSections',
+                sectionIndices: sel
+            });
+        });
+    }
+    if (secImportBtn) {
+        secImportBtn.addEventListener('click', async () => {
+            const sel = getSortedSelectedSecs();
+            const candidates = _vxlvCollectCandidateVxlSources(pane, entry, target, assembly);
+            const res = await showVxlImportSectionsDialog({
+                destEntryName: entry.name,
+                destPrimaryPart: primaryPart,
+                destParsedMesh: parsedMeshes[0] || null,
+                destHasPairedHva: Boolean(primaryPart && primaryPart.hva && primaryPart.hva.target),
+                destHvaName: (primaryPart && primaryPart.hva && primaryPart.hva.name) || '',
+                defaultSyncHva: Boolean(secSyncHvaChk ? secSyncHvaChk.checked : secToolsPrefs.syncHva),
+                selectedDestSectionIdx: sel.length > 0 ? sel[sel.length - 1] : -1,
+                candidateSources: candidates,
+                fallbackLocation: pane.location,
+                partnerLocation: _vxlvGetPartnerLocation(pane),
+                profileDir: _vxlvGetProfileDir(pane),
+                normalTables,
+                paletteColorsRgb8: effectiveRemapped,
+                parsedVpl,
+                rendererPrefs: prefs,
+                aoMode: prefs.aoMode,
+                aoQuality: _vxlvAoQuality
+            });
+            if (!res || isStale()) return;
+            await runSectionStructuralEdit({
+                kind: 'importSections',
+                sourceTarget: res.sourceTarget,
+                sourceHvaTarget: res.sourceHvaTarget || null,
+                sectionIndices: res.sectionIndices,
+                insertAt: res.insertAt,
+                convertNormals: !!res.convertNormals
+            }, !!res.syncHva);
+        });
+    }
+    syncSectionToolsUi();
+    refreshVxlClipboardState();
 
     const beginVxlInlineRename = (sIdx) => {
         if (isReadOnlyVxl || !partsListEl) return;
@@ -2856,6 +3278,7 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
             const destLocation = cloneLocation(pane.location);
             const expectedDestGeneration = isMixLocation(destLocation) ? pane.generation : null;
             const nextNames = secs.map((item, idx) => (idx === sIdx ? next : String(item.name || '').trim()));
+            const hvaSyncTarget = getCompanionHvaSyncTarget();
             try {
                 const res = await api.editVxlFile({
                     target,
@@ -2864,11 +3287,16 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
                     op: { kind: 'renameSections', names: nextNames },
                     conflictPolicy: 'overwrite',
                     expectedDestGeneration,
-                    sourcePaneId: pane.id
+                    sourcePaneId: pane.id,
+                    hvaSyncTarget
                 });
                 if (!(await _vxlvHandleSwapLocked(res, pane))) return;
                 await _vxlvReloadMatchingPanes(destLocation, entry.name);
-                showNotification((res && res.summary) ? `${entry.name}: ${res.summary}` : t('vxl_edit_done', { name: entry.name }), 'success', 3200);
+                const baseMsg = (res && res.summary) ? `${entry.name}: ${res.summary}` : t('vxl_edit_done', { name: entry.name });
+                const fullMsg = (res && res.hvaSynced && res.hvaSavedName)
+                    ? `${baseMsg} (${t('vxl_sec_hva_synced_tag', { name: res.hvaSavedName })})`
+                    : baseMsg;
+                showNotification(fullMsg, 'success', 3200);
                 renderInspectorSlot(pane, true);
             } catch (err) {
                 showNotification(err && err.message ? err.message : t('vxl_edit_error'), 'error', 4800);
@@ -2897,10 +3325,11 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
                 const dotCol = _VXLV_SECTION_DOT_COLORS[colorSeq % _VXLV_SECTION_DOT_COLORS.length];
                 colorSeq += 1;
                 const checked = pv.sectionVisible[sIdx] !== false;
-                const picked = pIdx === 0 && sIdx === resizeSecIdx;
+                const isSelected = pIdx === 0 && selectedSecIndices.has(sIdx);
+                const isResizeFocus = pIdx === 0 && sIdx === resizeSecIdx;
                 const canRename = pIdx === 0 && !isReadOnlyVxl;
                 return `
-                    <label class="vxl-section-row${picked ? ' is-selected' : ''}"${pIdx === 0 ? ` data-vxl-sec-pick="${sIdx}"` : ''}>
+                    <label class="vxl-section-row${isSelected ? ' is-selected' : ''}${isResizeFocus ? ' is-resize-focus' : ''}"${pIdx === 0 ? ` data-vxl-sec-pick="${sIdx}"` : ''}>
                         <input type="checkbox" data-vxl-sec-chk="${pIdx}:${sIdx}"${checked ? ' checked' : ''}>
                         <span class="vxl-section-dot" style="background:${dotCol};"></span>
                         <span class="vxl-section-name"${pIdx === 0 ? ` data-vxl-sec-name="${sIdx}"` : ''}>${escapeHtml(sec.name || `#${sIdx}`)}</span>
@@ -2945,7 +3374,29 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
             row.addEventListener('click', (e) => {
                 if (e.target && e.target.closest && e.target.closest('input, button')) return;
                 e.preventDefault();
-                selectResizeSection(Number(row.getAttribute('data-vxl-sec-pick')));
+                const sIdx = Number(row.getAttribute('data-vxl-sec-pick'));
+                if (e.shiftKey && lastAnchorSecIdx >= 0) {
+                    const lo = Math.min(lastAnchorSecIdx, sIdx);
+                    const hi = Math.max(lastAnchorSecIdx, sIdx);
+                    if (!e.ctrlKey && !e.metaKey) selectedSecIndices.clear();
+                    for (let k = lo; k <= hi; k++) selectedSecIndices.add(k);
+                    renderPartsPanel();
+                    syncSectionToolsUi();
+                } else if (e.ctrlKey || e.metaKey) {
+                    if (selectedSecIndices.has(sIdx)) selectedSecIndices.delete(sIdx);
+                    else selectedSecIndices.add(sIdx);
+                    lastAnchorSecIdx = sIdx;
+                    if (selectedSecIndices.has(sIdx)) selectResizeSection(sIdx, true);
+                    renderPartsPanel();
+                    syncSectionToolsUi();
+                } else {
+                    selectedSecIndices.clear();
+                    selectedSecIndices.add(sIdx);
+                    lastAnchorSecIdx = sIdx;
+                    selectResizeSection(sIdx, true);
+                    renderPartsPanel();
+                    syncSectionToolsUi();
+                }
             });
             row.addEventListener('dblclick', (e) => {
                 if (e.target && e.target.closest && e.target.closest('input, button')) return;
@@ -3518,12 +3969,63 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
         });
     });
 
-    // Turret yaw & barrel pitch articulation
+    // Turret yaw, barrel pitch & TurretOffset (leptons) articulation
     const turYawEl = mountEl.querySelector('[data-vxl-tur-yaw]');
     const turYawVal = mountEl.querySelector('[data-vxl-tur-yaw-val]');
     const barlPitchEl = mountEl.querySelector('[data-vxl-barl-pitch]');
     const barlPitchVal = mountEl.querySelector('[data-vxl-barl-pitch-val]');
+    const turOffsetEl = mountEl.querySelector('[data-vxl-tur-offset]');
+    const turOffsetReadBtn = mountEl.querySelector('[data-vxl-tur-offset-read]');
+    const turOffsetAutoChk = mountEl.querySelector('[data-vxl-tur-offset-auto]');
+    const turOffsetSrcEl = mountEl.querySelector('[data-vxl-tur-offset-src]');
     const artResetBtn = mountEl.querySelector('[data-vxl-art-reset]');
+    const setVxlTurretOffset = (rawVal, sourceBadgeText = null, sourceBadgeTip = null) => {
+        const clamped = Math.max(-2048, Math.min(2048, Math.round(Number(rawVal) || 0)));
+        if (turOffsetEl && document.activeElement !== turOffsetEl) {
+            turOffsetEl.value = String(clamped);
+        }
+        renderer.setState({ turretOffsetLeptons: clamped });
+        if (turOffsetSrcEl) {
+            if (sourceBadgeText) {
+                turOffsetSrcEl.textContent = sourceBadgeText;
+                turOffsetSrcEl.setAttribute('data-tooltip', sourceBadgeTip || sourceBadgeText);
+                turOffsetSrcEl.hidden = false;
+                refreshTooltips(turOffsetSrcEl.parentElement || mountEl);
+            } else {
+                turOffsetSrcEl.hidden = true;
+                turOffsetSrcEl.textContent = '';
+            }
+        }
+    };
+    const lookupVxlTurretOffsetFromIni = async (silentNotFound = false) => {
+        if (!turOffsetEl) return;
+        if (turOffsetReadBtn) turOffsetReadBtn.disabled = true;
+        try {
+            const hit = await api.lookupVxlTurretOffset({
+                target,
+                location: pane.location,
+                partnerLocation: _vxlvGetPartnerLocation(pane),
+                profileDir: _vxlvGetProfileDir(pane),
+                isTsHint: isTsNormals
+            });
+            if (isStale()) return;
+            if (hit && Number.isFinite(Number(hit.offsetLeptons))) {
+                const val = Math.round(Number(hit.offsetLeptons));
+                if (turOffsetEl) turOffsetEl.value = String(val);
+                const label = `${hit.sourceName} · [${hit.sectionName}] = ${hit.rawValue || val}`;
+                const tip = hit.originLabel ? `${hit.originLabel} · ${label}` : label;
+                setVxlTurretOffset(val, label, tip);
+            } else if (!silentNotFound) {
+                showNotification(t('vxl_turret_offset_not_found', { name: entry.name }), 'info', 3000);
+            }
+        } catch (err) {
+            if (!silentNotFound && !isStale()) {
+                showNotification(err && err.message ? err.message : t('vxl_load_error'), 'error', 3600);
+            }
+        } finally {
+            if (turOffsetReadBtn && !isStale()) turOffsetReadBtn.disabled = false;
+        }
+    };
     if (turYawEl) {
         turYawEl.addEventListener('input', () => {
             const v = Number(turYawEl.value) || 0;
@@ -3538,13 +4040,37 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
             renderer.setState({ barrelPitchDeg: v });
         });
     }
+    if (turOffsetEl) {
+        const applyManualOffset = () => {
+            const n = Number(turOffsetEl.value);
+            if (!Number.isFinite(n)) return;
+            setVxlTurretOffset(n, null, null);
+        };
+        turOffsetEl.addEventListener('input', applyManualOffset);
+        turOffsetEl.addEventListener('change', applyManualOffset);
+    }
+    if (turOffsetReadBtn) {
+        turOffsetReadBtn.addEventListener('click', () => lookupVxlTurretOffsetFromIni(false));
+    }
+    if (turOffsetAutoChk) {
+        turOffsetAutoChk.addEventListener('change', () => {
+            const on = !!turOffsetAutoChk.checked;
+            _vxlvSaveSectionToolsPrefs({ autoReadTurretOffset: on });
+            if (on) lookupVxlTurretOffsetFromIni(true);
+        });
+    }
+    if (turOffsetEl && secToolsPrefs.autoReadTurretOffset) {
+        lookupVxlTurretOffsetFromIni(true);
+    }
     if (artResetBtn) {
         artResetBtn.addEventListener('click', () => {
             if (turYawEl) turYawEl.value = '0';
             if (turYawVal) turYawVal.textContent = '0°';
             if (barlPitchEl) barlPitchEl.value = '0';
             if (barlPitchVal) barlPitchVal.textContent = '0°';
-            renderer.setState({ turretYawDeg: 0, barrelPitchDeg: 0 });
+            if (turOffsetEl) turOffsetEl.value = '0';
+            setVxlTurretOffset(0, null, null);
+            renderer.setState({ turretYawDeg: 0, barrelPitchDeg: 0, turretOffsetLeptons: 0 });
         });
     }
 
@@ -3568,6 +4094,7 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
                 bindCreateIdentityHva();
             }
             if (syncNamesWrapEl) syncNamesWrapEl.hidden = !(primaryPart.hva && primaryPart.hva.target);
+            syncSectionToolsUi();
             updateTransportUi();
             updateSpecsAndTable();
         } catch (err) {
@@ -4605,6 +5132,22 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     const sections = Array.isArray(hvaInfo.sections) ? hvaInfo.sections : [];
     const sectionCount = Math.max(0, Number(hvaInfo.numSections) || sections.length || 0);
     const isPaired = Boolean(pairedAssembly && pairedMeshes[pairedPartIndex]);
+    const hvaHasTurretOrBarrel = Boolean(
+        isPaired
+        && pairedAssembly
+        && Array.isArray(pairedAssembly.parts)
+        && pairedAssembly.parts.some((p) => {
+            const r = String((p && p.role) || '').toLowerCase();
+            return r === 'turret' || r === 'barrel';
+        })
+    );
+    const hvaIsTsNormals = Boolean(
+        isPaired
+        && pairedAssembly
+        && pairedAssembly.parts[pairedPartIndex]
+        && Number(pairedAssembly.parts[pairedPartIndex].normalType) === 2
+    );
+    const hvaSecToolsPrefs = _vxlvReadSectionToolsPrefs();
     const hiddenCompanionParts = new Set();
     const companionOpacityModes = new Map();
 
@@ -4798,6 +5341,24 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
                                     </div>
                                 `;
                             }).join('')}
+                        </div>
+                    ` : ''}
+                    ${hvaHasTurretOrBarrel ? `
+                        <div class="hva-ws-group-hdr" style="margin-top:6px;"><span>${escapeHtml(t('vxl_turret_offset'))}</span></div>
+                        <div class="vxl-tur-offset-box hva-tur-offset-box">
+                            <div class="vxl-tur-offset-row">
+                                <input type="number" class="vxl-tur-offset-inp" data-hvaws-tur-offset min="-2048" max="2048" step="1" value="0" data-tooltip="${escapeHtml(t('tt_vxl_turret_offset'))}">
+                                <span class="vxl-tur-offset-unit">${escapeHtml(t('vxl_turret_offset_unit'))}</span>
+                                <button type="button" class="hva-ws-nudge-btn" data-hvaws-tur-offset-zero data-tooltip="${escapeHtml(t('vxl_ws_resize_reset'))}">0</button>
+                            </div>
+                            <div class="vxl-tur-offset-row">
+                                <button type="button" class="vxl-chip-btn" data-hvaws-tur-offset-read data-tooltip="${escapeHtml(t('tt_vxl_turret_offset_read'))}">${escapeHtml(t('vxl_turret_offset_read'))}</button>
+                                <label class="vxl-tur-offset-auto" data-tooltip="${escapeHtml(t('tt_vxl_turret_offset_auto'))}">
+                                    <input type="checkbox" data-hvaws-tur-offset-auto${hvaSecToolsPrefs.autoReadTurretOffset ? ' checked' : ''}>
+                                    <span>${escapeHtml(t('vxl_turret_offset_auto'))}</span>
+                                </label>
+                            </div>
+                            <div class="vxl-tur-offset-src" data-hvaws-tur-offset-src hidden></div>
                         </div>
                     ` : ''}
                     ${Array.isArray(hvaInfo.diagnostics) && hvaInfo.diagnostics.length > 0 ? _vxlvRenderDiagnosticsHtml(hvaInfo.diagnostics, false) : ''}
@@ -5334,7 +5895,11 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         else targetRenderer.updateOrphanHvaMatrices(numFrames, frames);
     };
 
-    const renderer = _vxlvCreateResilientRenderer(canvasEl, { ...prefs, showAxes: initialShowAxes }, {
+    const renderer = _vxlvCreateResilientRenderer(canvasEl, {
+        ...prefs,
+        showAxes: initialShowAxes,
+        defaultCellWidthPx: hvaIsTsNormals ? 48 : 60
+    }, {
         isStale,
         onFallback: (nextRenderer, nextCanvas) => {
             hydrateRenderer(nextRenderer, dirty || undoStack.length > 0);
@@ -6474,6 +7039,89 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
             }
         });
     });
+
+    const hvaTurOffsetEl = q('[data-hvaws-tur-offset]');
+    const hvaTurOffsetZeroBtn = q('[data-hvaws-tur-offset-zero]');
+    const hvaTurOffsetReadBtn = q('[data-hvaws-tur-offset-read]');
+    const hvaTurOffsetAutoChk = q('[data-hvaws-tur-offset-auto]');
+    const hvaTurOffsetSrcEl = q('[data-hvaws-tur-offset-src]');
+    const setHvaTurretOffset = (rawVal, sourceBadgeText = null, sourceBadgeTip = null) => {
+        const clamped = Math.max(-2048, Math.min(2048, Math.round(Number(rawVal) || 0)));
+        if (hvaTurOffsetEl && document.activeElement !== hvaTurOffsetEl) {
+            hvaTurOffsetEl.value = String(clamped);
+        }
+        renderer.setState({ turretOffsetLeptons: clamped });
+        drawViewportGizmo();
+        if (hvaTurOffsetSrcEl) {
+            if (sourceBadgeText) {
+                hvaTurOffsetSrcEl.textContent = sourceBadgeText;
+                hvaTurOffsetSrcEl.setAttribute('data-tooltip', sourceBadgeTip || sourceBadgeText);
+                hvaTurOffsetSrcEl.hidden = false;
+                refreshTooltips(hvaTurOffsetSrcEl.parentElement || mountEl);
+            } else {
+                hvaTurOffsetSrcEl.hidden = true;
+                hvaTurOffsetSrcEl.textContent = '';
+            }
+        }
+    };
+    const lookupHvaTurretOffsetFromIni = async (silentNotFound = false) => {
+        if (!hvaTurOffsetEl) return;
+        if (hvaTurOffsetReadBtn) hvaTurOffsetReadBtn.disabled = true;
+        try {
+            const lookupTarget = hvaInfo.pairedVxlTarget || target;
+            const hit = await api.lookupVxlTurretOffset({
+                target: lookupTarget,
+                location: pane.location,
+                partnerLocation: _vxlvGetPartnerLocation(pane),
+                profileDir: _vxlvGetProfileDir(pane),
+                isTsHint: hvaIsTsNormals
+            });
+            if (isStale()) return;
+            if (hit && Number.isFinite(Number(hit.offsetLeptons))) {
+                const val = Math.round(Number(hit.offsetLeptons));
+                if (hvaTurOffsetEl) hvaTurOffsetEl.value = String(val);
+                const label = `${hit.sourceName} · [${hit.sectionName}] = ${hit.rawValue || val}`;
+                const tip = hit.originLabel ? `${hit.originLabel} · ${label}` : label;
+                setHvaTurretOffset(val, label, tip);
+            } else if (!silentNotFound) {
+                showNotification(t('vxl_turret_offset_not_found', { name: entry.name }), 'info', 3000);
+            }
+        } catch (err) {
+            if (!silentNotFound && !isStale()) {
+                showNotification(err && err.message ? err.message : t('vxl_load_error'), 'error', 3600);
+            }
+        } finally {
+            if (hvaTurOffsetReadBtn && !isStale()) hvaTurOffsetReadBtn.disabled = false;
+        }
+    };
+    if (hvaTurOffsetEl) {
+        const applyManualHvaOffset = () => {
+            const n = Number(hvaTurOffsetEl.value);
+            if (!Number.isFinite(n)) return;
+            setHvaTurretOffset(n, null, null);
+        };
+        hvaTurOffsetEl.addEventListener('input', applyManualHvaOffset);
+        hvaTurOffsetEl.addEventListener('change', applyManualHvaOffset);
+    }
+    if (hvaTurOffsetZeroBtn) {
+        hvaTurOffsetZeroBtn.addEventListener('click', () => {
+            if (hvaTurOffsetEl) hvaTurOffsetEl.value = '0';
+            setHvaTurretOffset(0, null, null);
+        });
+    }
+    if (hvaTurOffsetReadBtn) {
+        hvaTurOffsetReadBtn.addEventListener('click', () => lookupHvaTurretOffsetFromIni(false));
+    }
+    if (hvaTurOffsetAutoChk) {
+        hvaTurOffsetAutoChk.addEventListener('change', () => {
+            const on = !!hvaTurOffsetAutoChk.checked;
+            _vxlvSaveSectionToolsPrefs({ autoReadTurretOffset: on });
+            if (on) lookupHvaTurretOffsetFromIni(true);
+        });
+    }
+    if (hvaTurOffsetEl && hvaSecToolsPrefs.autoReadTurretOffset) {
+        lookupHvaTurretOffsetFromIni(true);
+    }
 
     mountEl.querySelectorAll('[data-hvaws-frame-act]').forEach((btn) => {
         btn.addEventListener('click', () => {

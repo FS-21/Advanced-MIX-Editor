@@ -271,6 +271,29 @@
     content: 'Drop here to copy / insert';
 }
 
+.pane-typeahead-pill {
+    position: absolute;
+    bottom: 12px;
+    right: 16px;
+    background: rgba(15, 17, 26, 0.94);
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    padding: 3px 9px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    pointer-events: none;
+    z-index: 75;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+
+.pane-typeahead-pill.is-miss {
+    border-color: #f56565;
+    color: #feb2b2;
+}
+
 /* Pane Header (Navigation + Folder Breadcrumb OR MIX Identity Pill) */
 .pane-header {
     display: flex;

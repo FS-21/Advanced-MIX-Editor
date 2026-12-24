@@ -199,6 +199,8 @@ pub struct TransferResult {
     pub pending_temp_path: Option<String>,
     pub target_path: Option<String>,
     pub lock_message: Option<String>,
+    #[serde(skip)]
+    pub transferred_source_indices: Vec<usize>,
 }
 
 impl TransferResult {
@@ -212,7 +214,13 @@ impl TransferResult {
             pending_temp_path: None,
             target_path: None,
             lock_message: None,
+            transferred_source_indices: Vec::new(),
         }
+    }
+
+    pub fn with_transferred_indices(mut self, indices: Vec<usize>) -> Self {
+        self.transferred_source_indices = indices;
+        self
     }
 
     pub fn conflicts(conflicts: Vec<ConflictItem>) -> Self {
@@ -225,6 +233,7 @@ impl TransferResult {
             pending_temp_path: None,
             target_path: None,
             lock_message: None,
+            transferred_source_indices: Vec::new(),
         }
     }
 
@@ -242,6 +251,7 @@ impl TransferResult {
             pending_temp_path: Some(pending_temp_path),
             target_path: Some(target_path),
             lock_message: Some(lock_message),
+            transferred_source_indices: Vec::new(),
         }
     }
 }

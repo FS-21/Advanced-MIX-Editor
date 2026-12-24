@@ -1028,6 +1028,167 @@ pub fn sync_hva_sections_to_vxl(
     (synced, summary)
 }
 
+/// Origin of one output section column when structurally synchronizing an `.hva` with a `.vxl`.
+#[derive(Debug, Clone)]
+pub enum HvaSectionSource {
+    /// Preserve the existing HVA track paired with original VXL section index `old_index`.
+    ExistingVxlSection(usize),
+    /// Use an incoming HVA frame track (SLERP-resampled to destination frame count), or derive a
+    /// static transform from the section tailer (`transform` translation divided by `scale`).
+    Imported {
+        frames: Option<Vec<[f32; 12]>>,
+        fallback_transform: [f32; 12],
+        section_scale: f32,
+    },
+}
+
+/// One output section entry for [`apply_hva_section_sync_plan`].
+#[derive(Debug, Clone)]
+pub struct HvaSectionSyncPlanEntry {
+    pub new_name: String,
+    pub source: HvaSectionSource,
+}
+
+/// Extracts per-VXL-section animation tracks from `hva` using canonical section pairing.
+pub fn extract_vxl_section_hva_tracks(
+    vxl_section_names: &[String],
+    hva: &HvaDocument,
+) -> Vec<Option<Vec<[f32; 12]>>> {
+    let pairs = pair_hva_to_vxl(vxl_section_names, hva);
+    let nf = hva.num_frames as usize;
+    pairs
+        .into_iter()
+        .map(|p| {
+            let hi = p.hva_section_index?;
+            if nf == 0 {
+                return None;
+            }
+            let mut track = Vec::with_capacity(nf);
+            for f in 0..nf {
+                track.push(hva.matrix(f, hi));
+            }
+            Some(track)
+        })
+        .collect()
+}
+
+fn fallback_hva_matrix_from_vxl_transform(transform: &[f32; 12], section_scale: f32) -> [f32; 12] {
+    if !matrix_all_finite(transform) {
+        return IDENTITY_MATRIX_3X4;
+    }
+    let mut m = *transform;
+    if section_scale.is_finite() && section_scale.abs() > 1e-6 {
+        m[3] /= section_scale;
+        m[7] /= section_scale;
+        m[11] /= section_scale;
+    } else {
+        m[3] = 0.0;
+        m[7] = 0.0;
+        m[11] = 0.0;
+    }
+    if matrix_all_finite(&m) {
+        m
+    } else {
+        IDENTITY_MATRIX_3X4
+    }
+}
+
+fn resample_single_track(src: &[[f32; 12]], dst_frames: usize) -> Vec<[f32; 12]> {
+    if dst_frames == 0 {
+        return Vec::new();
+    }
+    let src_len = src.len();
+    if src_len == 0 {
+        return vec![IDENTITY_MATRIX_3X4; dst_frames];
+    }
+    if src_len == dst_frames {
+        return src.to_vec();
+    }
+    if src_len == 1 || dst_frames == 1 {
+        return vec![src[0]; dst_frames];
+    }
+    let mut out = Vec::with_capacity(dst_frames);
+    for i in 0..dst_frames {
+        let u = (i as f64) * ((src_len - 1) as f64) / ((dst_frames - 1) as f64);
+        let f0 = (u.floor() as usize).min(src_len - 1);
+        let f1 = (f0 + 1).min(src_len - 1);
+        let frac = (u - f0 as f64) as f32;
+        out.push(if f0 == f1 {
+            src[f0]
+        } else {
+            interp_matrix_3x4(&src[f0], &src[f1], frac)
+        });
+    }
+    out
+}
+
+/// Rebuilds `hva` so its sections and per-frame matrices follow `plan` exactly while preserving
+/// existing bone animation tracks and SLERP-fitting imported tracks to the destination frame count.
+pub fn apply_hva_section_sync_plan(
+    hva: &HvaDocument,
+    old_vxl_names: &[String],
+    plan: &[HvaSectionSyncPlanEntry],
+) -> AmeResult<HvaDocument> {
+    let new_ns = plan.len();
+    if new_ns == 0 || new_ns > MAX_HVA_SECTIONS {
+        return Err(AmeError::DecodeError(format!(
+            "Synced HVA section count ({new_ns}) must be between 1 and {MAX_HVA_SECTIONS}"
+        )));
+    }
+    let nf = (hva.num_frames as usize).max(1);
+    let total = nf
+        .checked_mul(new_ns)
+        .filter(|&n| n <= MAX_HVA_MATRICES)
+        .ok_or_else(|| {
+            AmeError::DecodeError("Synced HVA dimensions exceed maximum matrix safety limit".to_string())
+        })?;
+
+    let pairs = pair_hva_to_vxl(old_vxl_names, hva);
+    let mut columns: Vec<Vec<[f32; 12]>> = Vec::with_capacity(new_ns);
+    let mut section_names = Vec::with_capacity(new_ns);
+
+    for entry in plan {
+        section_names.push(decode_fixed_name_16(&encode_fixed_name_16(&entry.new_name)));
+        let col = match &entry.source {
+            HvaSectionSource::ExistingVxlSection(old_idx) => {
+                match pairs.get(*old_idx).and_then(|p| p.hva_section_index) {
+                    Some(hi) if hva.num_frames > 0 => {
+                        (0..nf).map(|f| hva.matrix(f, hi)).collect()
+                    }
+                    _ => vec![IDENTITY_MATRIX_3X4; nf],
+                }
+            }
+            HvaSectionSource::Imported {
+                frames,
+                fallback_transform,
+                section_scale,
+            } => match frames.as_deref() {
+                Some(track) if !track.is_empty() => resample_single_track(track, nf),
+                _ => vec![
+                    fallback_hva_matrix_from_vxl_transform(fallback_transform, *section_scale);
+                    nf
+                ],
+            },
+        };
+        columns.push(col);
+    }
+
+    let mut matrices = Vec::with_capacity(total);
+    for f in 0..nf {
+        for col in &columns {
+            matrices.push(col[f]);
+        }
+    }
+
+    Ok(HvaDocument {
+        header_id: hva.header_id.clone(),
+        num_frames: nf as u32,
+        num_sections: new_ns as u32,
+        section_names,
+        matrices,
+    })
+}
+
 /// Scales and offsets the translation column `(tx, ty, tz)` of every keyframe for either one
 /// section (`Some(idx)`) or all sections (`None`).
 pub fn transform_hva_translations(
@@ -1576,5 +1737,72 @@ mod tests {
 
         let json = export_hva_json(&synced).expect("export json");
         assert!(json.contains("\"numFrames\": 5"));
+    }
+
+    #[test]
+    fn apply_section_sync_plan_preserves_duplicates_reorders_and_resamples_imports() {
+        let f0_a = rot_z_matrix(0.0, 1.0, 0.0, 0.0);
+        let f0_b = rot_z_matrix(0.0, 10.0, 0.0, 0.0);
+        let f1_a = rot_z_matrix(0.0, 5.0, 0.0, 0.0);
+        let f1_b = rot_z_matrix(0.0, 20.0, 0.0, 0.0);
+        let f2_a = rot_z_matrix(0.0, 9.0, 0.0, 0.0);
+        let f2_b = rot_z_matrix(0.0, 30.0, 0.0, 0.0);
+        let hva = HvaDocument {
+            header_id: "unit.hva".to_string(),
+            num_frames: 3,
+            num_sections: 2,
+            section_names: vec!["BODY".to_string(), "TURRET".to_string()],
+            matrices: vec![f0_a, f0_b, f1_a, f1_b, f2_a, f2_b],
+        };
+        let old_names = vec!["BODY".to_string(), "TURRET".to_string()];
+
+        let imp_track = vec![
+            rot_z_matrix(0.0, 0.0, 4.0, 0.0),
+            rot_z_matrix(0.0, 0.0, 8.0, 0.0),
+        ];
+        let mut static_xf = IDENTITY_MATRIX_3X4;
+        static_xf[3] = 2.0;
+        let plan = vec![
+            HvaSectionSyncPlanEntry {
+                new_name: "TURRET".to_string(),
+                source: HvaSectionSource::ExistingVxlSection(1),
+            },
+            HvaSectionSyncPlanEntry {
+                new_name: "TURRET_2".to_string(),
+                source: HvaSectionSource::ExistingVxlSection(1),
+            },
+            HvaSectionSyncPlanEntry {
+                new_name: "WHEEL".to_string(),
+                source: HvaSectionSource::Imported {
+                    frames: Some(imp_track),
+                    fallback_transform: IDENTITY_MATRIX_3X4,
+                    section_scale: 0.083333336,
+                },
+            },
+            HvaSectionSyncPlanEntry {
+                new_name: "STATIC".to_string(),
+                source: HvaSectionSource::Imported {
+                    frames: None,
+                    fallback_transform: static_xf,
+                    section_scale: 0.5,
+                },
+            },
+        ];
+
+        let synced = apply_hva_section_sync_plan(&hva, &old_names, &plan).expect("sync plan");
+        assert_eq!(synced.num_frames, 3);
+        assert_eq!(synced.num_sections, 4);
+        assert_eq!(synced.section_names, vec!["TURRET", "TURRET_2", "WHEEL", "STATIC"]);
+        // Reordered & duplicated TURRET keeps exact original frames
+        assert_eq!(synced.matrix(1, 0), f1_b);
+        assert_eq!(synced.matrix(2, 1), f2_b);
+        // 2-frame imported track SLERP-resampled onto 3 destination frames: mid-frame y == 6.0
+        assert!((synced.matrix(1, 2)[7] - 6.0).abs() < 1e-4);
+        // Static fallback divides translation by section_scale (2.0 / 0.5 == 4.0)
+        assert!((synced.matrix(0, 3)[3] - 4.0).abs() < 1e-4);
+
+        let tracks = extract_vxl_section_hva_tracks(&synced.section_names, &synced);
+        assert_eq!(tracks.len(), 4);
+        assert_eq!(tracks[0].as_ref().unwrap().len(), 3);
     }
 }

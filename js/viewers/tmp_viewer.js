@@ -10,6 +10,7 @@
 import { ICONS } from '../core/constants.js';
 import { api } from '../core/native_bridge.js';
 import { t, getCurrentLanguage } from '../i18n/index.js';
+import { matchesHotkey, getActionTooltip, getPalettePillTooltip } from '../core/hotkeys.js';
 import {
     state,
     normalizePathKey,
@@ -1448,6 +1449,19 @@ export function openActiveTmpPalettePopover(mountEl = null) {
     const anchorBtn = surf && surf.dom ? surf.dom.palBtn : null;
     if (!anchorBtn || !document.contains(anchorBtn)) return false;
     _tmpvOpenPalettePopover(anchorBtn, ctx);
+    return true;
+}
+
+export function cycleActiveTmpPalette(delta = 1, mountEl = null) {
+    if (!mountEl) {
+        const drawer = document.getElementById('inspectorDrawer');
+        if (drawer && drawer.classList.contains('collapsed')) return false;
+    }
+    const el = mountEl || _tmpvDockedMountEl;
+    if (!el || !document.contains(el)) return false;
+    const ctx = _tmpvInstances.get(el);
+    if (!ctx || ctx.disposed || !ctx.loaded) return false;
+    _tmpvStepPalette(ctx, Number(delta) || 1);
     return true;
 }
 
@@ -6236,13 +6250,13 @@ function _tmpvBuildSurfaceHtml(ctx) {
         <div class="tmpv-toolbar">
             <div class="tmpv-toolbar-row">
                 <div class="palette-pill-bar">
-                    <button type="button" class="media-btn media-btn-icon" data-tmpv-pal-prev data-tooltip="${escapeHtml(t('mv_btn_pal_prev_tip'))}">◀</button>
-                    <button type="button" class="palette-pill" data-tmpv-pal-btn data-tooltip="${escapeHtml(t('tt_tmpv_palette'))}">
+                    <button type="button" class="media-btn media-btn-icon" data-tmpv-pal-prev data-hk-tip-action="palette-prev" data-hk-tip-key="mv_btn_pal_prev_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_prev_tip', 'palette-prev'))}">◀</button>
+                    <button type="button" class="palette-pill" data-tmpv-pal-btn data-hk-pal-pill data-hk-pal-fallback="tt_tmpv_palette" data-hk-pal-path="" data-tooltip="${escapeHtml(getPalettePillTooltip({ defaultTipKey: 'tt_tmpv_palette' }))}">
                         <span class="palette-strip-mini" data-tmpv-pal-strip></span>
                         <span class="palette-pill-name" data-tmpv-pal-label>${escapeHtml(t('tmpv_no_palette'))}</span>
                         <span aria-hidden="true">▾</span>
                     </button>
-                    <button type="button" class="media-btn media-btn-icon" data-tmpv-pal-next data-tooltip="${escapeHtml(t('mv_btn_pal_next_tip'))}">▶</button>
+                    <button type="button" class="media-btn media-btn-icon" data-tmpv-pal-next data-hk-tip-action="palette-next" data-hk-tip-key="mv_btn_pal_next_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_next_tip', 'palette-next'))}">▶</button>
                     ${pinBtnHtml}
                 </div>
                 <select class="tmpv-select tmpv-mode-select" data-tmpv-mode-sel aria-label="${escapeHtml(t('tmpv_mode_label'))}">
@@ -6710,6 +6724,11 @@ function _tmpvRefreshPaletteUiOnSurface(surface, ctx) {
         : _tmpvSamplePreviewStrip(ctx.hoverPaletteColors || ctx.activePaletteColors);
     if (d.palLabel) d.palLabel.textContent = label;
     if (d.palStrip) d.palStrip.innerHTML = _tmpvBuildStripSpansHtml(strip);
+    if (d.palBtn) {
+        const palPath = effPal ? (effPal.fullPathTooltip || effPal.name || '') : '';
+        d.palBtn.setAttribute('data-hk-pal-path', palPath);
+        d.palBtn.setAttribute('data-tooltip', getPalettePillTooltip({ path: palPath, defaultTipKey: 'tt_tmpv_palette' }));
+    }
     if (d.palPinBtn && !ctx.isPip) {
         const tab = getActiveTab();
         const isPinned = Boolean(
@@ -8625,6 +8644,19 @@ function _tmpvHandleShortcutKeyDown(e, ctx) {
     const inTextInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     if (inTextInput) return;
 
+    if (matchesHotkey('palette-prev', e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        _tmpvStepPalette(ctx, -1);
+        return;
+    }
+    if (matchesHotkey('palette-next', e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        _tmpvStepPalette(ctx, 1);
+        return;
+    }
+
     if (ctrl && !e.altKey) {
         if (k === 'z' && !e.shiftKey) {
             e.preventDefault();
@@ -8643,14 +8675,6 @@ function _tmpvHandleShortcutKeyDown(e, ctx) {
                 _tmpvRefreshAllChrome(ctx);
                 _tmpvRenderComposite(ctx, { refreshPick: false });
             }
-        } else if (e.key === '[' && !e.shiftKey) {
-            e.preventDefault();
-            e.stopPropagation();
-            _tmpvStepPalette(ctx, -1);
-        } else if (e.key === ']' && !e.shiftKey) {
-            e.preventDefault();
-            e.stopPropagation();
-            _tmpvStepPalette(ctx, 1);
         }
         return;
     }

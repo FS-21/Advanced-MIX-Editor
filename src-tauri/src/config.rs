@@ -56,6 +56,18 @@ fn sanitize_single_instance_mode(raw: &str) -> String {
     }
 }
 
+fn default_session_restore_mode() -> String {
+    "pinned".to_string()
+}
+
+fn sanitize_session_restore_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "all" => "all".to_string(),
+        "clean" => "clean".to_string(),
+        _ => "pinned".to_string(),
+    }
+}
+
 fn default_text_syntax_mode() -> String {
     "auto".to_string()
 }
@@ -456,6 +468,8 @@ pub struct AppPrefs {
     pub last_update_check_ts: u64,
     #[serde(default = "default_single_instance_mode")]
     pub single_instance_mode: String,
+    #[serde(default = "default_session_restore_mode")]
+    pub session_restore_mode: String,
     #[serde(default = "default_language")]
     pub language: String,
     #[serde(default = "default_audio_volume")]
@@ -644,6 +658,7 @@ impl Default for AppPrefs {
             skipped_update_version: String::new(),
             last_update_check_ts: 0,
             single_instance_mode: "tab".to_string(),
+            session_restore_mode: "pinned".to_string(),
             language: "en".to_string(),
             audio_volume: 80,
             audio_muted: false,
@@ -802,6 +817,8 @@ pub struct WindowGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedTabSession {
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default)]
     pub split_enabled: bool,
     #[serde(default = "default_split_ratio")]
@@ -1511,6 +1528,10 @@ pub fn serialize_ini(config: &AppConfig) -> String {
         "SingleInstanceMode={}\n",
         sanitize_single_instance_mode(&config.prefs.single_instance_mode)
     ));
+    out.push_str(&format!(
+        "SessionRestoreMode={}\n",
+        sanitize_session_restore_mode(&config.prefs.session_restore_mode)
+    ));
     let lang = config.prefs.language.trim();
     let lang_out = if lang.is_empty() { "en" } else { lang };
     out.push_str(&format!("Language={}\n", sanitize_ini_value(lang_out)));
@@ -1877,6 +1898,7 @@ pub fn serialize_ini(config: &AppConfig) -> String {
 
         for (idx, tab) in config.session.tabs.iter().enumerate() {
             out.push_str(&format!("\n[SessionTab.{}]\n", idx));
+            out.push_str(&format!("Pinned={}\n", tab.pinned));
             out.push_str(&format!("SplitEnabled={}\n", tab.split_enabled));
             let ratio = if tab.split_ratio.is_finite() {
                 tab.split_ratio.clamp(0.15, 0.85)
@@ -1968,6 +1990,9 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                 }
                 "SingleInstanceMode" => {
                     cfg.prefs.single_instance_mode = sanitize_single_instance_mode(v);
+                }
+                "SessionRestoreMode" => {
+                    cfg.prefs.session_restore_mode = sanitize_session_restore_mode(v);
                 }
                 "Language" => {
                     let norm = v.trim().to_ascii_lowercase();
@@ -2462,6 +2487,7 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
             }
         } else if let Some(idx_str) = sec_name.strip_prefix("SessionTab.") {
             if let Ok(idx) = idx_str.parse::<usize>() {
+                let mut pinned = false;
                 let mut split_enabled = false;
                 let mut split_ratio = 0.5f64;
                 let mut active_pane_index = 0usize;
@@ -2470,6 +2496,7 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
 
                 for (k, v) in entries {
                     match k.as_str() {
+                        "Pinned" => pinned = parse_bool(v, false),
                         "SplitEnabled" => split_enabled = parse_bool(v, false),
                         "SplitRatio" => {
                             if let Ok(r) = v.parse::<f64>() {
@@ -2508,6 +2535,7 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                     session_tabs_indexed.push((
                         idx,
                         SavedTabSession {
+                            pinned,
                             split_enabled,
                             split_ratio,
                             active_pane_index,
@@ -2879,6 +2907,7 @@ mod tests {
                 skipped_update_version: "v1.2.3".to_string(),
                 last_update_check_ts: 1734272400000,
                 single_instance_mode: "window".to_string(),
+                session_restore_mode: "all".to_string(),
                 language: "zh-hant".to_string(),
                 audio_volume: 65,
                 audio_muted: true,
@@ -3057,6 +3086,7 @@ mod tests {
                 active_tab_index: 1,
                 tabs: vec![
                     SavedTabSession {
+                        pinned: true,
                         split_enabled: false,
                         split_ratio: 0.5,
                         active_pane_index: 0,
@@ -3066,6 +3096,7 @@ mod tests {
                         right_location: None,
                     },
                     SavedTabSession {
+                        pinned: false,
                         split_enabled: true,
                         split_ratio: 0.42,
                         active_pane_index: 1,
@@ -3078,6 +3109,7 @@ mod tests {
                         }),
                     },
                     SavedTabSession {
+                        pinned: false,
                         split_enabled: true,
                         split_ratio: 0.55,
                         active_pane_index: 0,
@@ -3212,6 +3244,9 @@ mod tests {
         assert_eq!(parsed.prefs.skipped_update_version, "v1.2.3");
         assert_eq!(parsed.prefs.last_update_check_ts, 1734272400000);
         assert_eq!(parsed.prefs.single_instance_mode, "window");
+        assert_eq!(parsed.prefs.session_restore_mode, "all");
+        assert_eq!(parsed.session.tabs[0].pinned, true);
+        assert_eq!(parsed.session.tabs[1].pinned, false);
         assert_eq!(parsed.prefs.language, "zh-hant");
         assert_eq!(parsed.prefs.audio_volume, 65);
         assert_eq!(parsed.prefs.audio_muted, true);
@@ -3639,6 +3674,7 @@ mod tests {
         });
         initial.session.active_tab_index = 0;
         initial.session.tabs.push(SavedTabSession {
+            pinned: false,
             split_enabled: true,
             split_ratio: 0.45,
             active_pane_index: 1,
@@ -3802,6 +3838,7 @@ mod tests {
             .insert("long.val".to_string(), "a".repeat(600));
         cfg.pip_sizes.insert("Audio".to_string(), [540, 380]);
         cfg.session.tabs.push(SavedTabSession {
+            pinned: false,
             split_enabled: false,
             split_ratio: 0.5,
             active_pane_index: 0,
@@ -4048,6 +4085,7 @@ mod tests {
         let rev = AtomicU64::new(1);
 
         let primary_tab = SavedTabSession {
+            pinned: false,
             split_enabled: false,
             split_ratio: 0.5,
             active_pane_index: 0,
@@ -4057,6 +4095,7 @@ mod tests {
             right_location: None,
         };
         let secondary_tab = SavedTabSession {
+            pinned: false,
             split_enabled: false,
             split_ratio: 0.5,
             active_pane_index: 0,

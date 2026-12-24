@@ -1024,7 +1024,7 @@ pub fn read_bag_entry_raw(
     })
 }
 
-fn enclosing_root_path(parent: &Location) -> AmeResult<PathBuf> {
+pub(crate) fn enclosing_root_path(parent: &Location) -> AmeResult<PathBuf> {
     match parent {
         Location::Dir { path } => Ok(canonical_clean_path(Path::new(path))),
         Location::Mix { root_path, .. } => Ok(canonical_clean_path(Path::new(root_path))),
@@ -1032,7 +1032,7 @@ fn enclosing_root_path(parent: &Location) -> AmeResult<PathBuf> {
     }
 }
 
-fn stamp_parent_internal_writes(state: &AppState, parent: &Location, bag_name: &str, idx_name: &str) {
+pub(crate) fn stamp_parent_internal_writes(state: &AppState, parent: &Location, bag_name: &str, idx_name: &str) {
     match parent {
         Location::Dir { path } => {
             let clean_dir = canonical_clean_path(Path::new(path));
@@ -1052,7 +1052,7 @@ fn stamp_parent_internal_writes(state: &AppState, parent: &Location, bag_name: &
     }
 }
 
-fn notify_parent_mutated(
+pub(crate) fn notify_parent_mutated(
     state: &AppState,
     parent: &Location,
     source_pane_id: Option<&str>,
@@ -1572,7 +1572,7 @@ enum PlannedBagInsertAction {
     },
 }
 
-fn insert_into_bag_unlocked(
+pub(crate) fn insert_into_bag_unlocked(
     parent: &Location,
     bag_name: &str,
     idx_name: &str,
@@ -1742,6 +1742,7 @@ fn insert_into_bag_unlocked(
     let mut transferred = 0usize;
     let mut skipped = 0usize;
     let mut created_names: Vec<String> = Vec::new();
+    let mut transferred_indices: Vec<usize> = Vec::new();
     let mut appended_pos_by_lower: HashMap<String, usize> = HashMap::new();
 
     for action in actions {
@@ -1764,6 +1765,7 @@ fn insert_into_bag_unlocked(
                 };
                 transferred += 1;
                 created_names.push(format!("{final_stem}.wav"));
+                transferred_indices.push(item_idx);
             }
             PlannedBagInsertAction::Append {
                 item_idx,
@@ -1786,6 +1788,7 @@ fn insert_into_bag_unlocked(
                 }
                 transferred += 1;
                 created_names.push(format!("{final_stem}.wav"));
+                transferred_indices.push(item_idx);
             }
         }
     }
@@ -1794,7 +1797,7 @@ fn insert_into_bag_unlocked(
         return Ok(TransferResult::ok(0, skipped, Vec::new()));
     }
 
-    write_bag_and_idx_atomically(
+    let mut res = write_bag_and_idx_atomically(
         parent,
         bag_name,
         idx_name,
@@ -1802,7 +1805,11 @@ fn insert_into_bag_unlocked(
         transferred,
         skipped,
         created_names,
-    )
+    )?;
+    if res.status == "ok" {
+        res.transferred_source_indices = transferred_indices;
+    }
+    Ok(res)
 }
 
 /// Atomically inserts or updates sound entries inside a `.bag`/`.idx` audio bank, compacting cleanly
@@ -1906,7 +1913,7 @@ pub fn rename_bag_entry(
     Ok(renamed)
 }
 
-fn delete_bag_entries_unlocked(
+pub(crate) fn delete_bag_entries_unlocked(
     parent: &Location,
     bag_name: &str,
     idx_name: &str,

@@ -9,6 +9,7 @@ import {
     state,
     getActiveTab,
     getActivePane,
+    getEffectiveClipboardSummary,
     isMixLocation,
     isBagLocation,
     resolveProfileForLocation,
@@ -1044,9 +1045,10 @@ export function updateStatusBar() {
     if (mixSep) mixSep.classList.toggle('hidden', badges.length === 0);
 
     const diskParts = [];
-    if (state.clipboard && Array.isArray(state.clipboard.items) && state.clipboard.items.length > 0) {
-        const modeTxt = state.clipboard.mode === 'cut' ? t('status_clipboard_cut') : t('status_clipboard_copy');
-        diskParts.push(t('status_clipboard_info', { count: state.clipboard.items.length, mode: modeTxt }));
+    const effClip = getEffectiveClipboardSummary();
+    if (effClip && effClip.count > 0) {
+        const modeTxt = effClip.mode === 'cut' ? t('status_clipboard_cut') : t('status_clipboard_copy');
+        diskParts.push(t('status_clipboard_info', { count: effClip.count, mode: modeTxt }));
     }
     if (pane.diskFreeBytes !== null && pane.diskFreeBytes !== undefined) {
         diskParts.push(t('status_disk_free', { size: formatBytes(pane.diskFreeBytes, 'auto') }));
@@ -1073,15 +1075,11 @@ export function updateToolbarState() {
     const hasSelection = isExplorer && selCount > 0;
     const hasSingleSelection = isExplorer && selCount === 1;
 
-    const clip = state.clipboard;
-    const hasClip = !!(clip && Array.isArray(clip.items) && clip.items.length > 0);
-    const clipCutBlocked = !!(
-        hasClip &&
-        clip.mode === 'cut' &&
-        (isMixLocation(clip.sourceLocation) || isBagLocation(clip.sourceLocation) || inMix || inBag)
-    );
-    const canPaste = isExplorer && hasLocation && hasClip && !clipCutBlocked;
-    const canCut = hasSelection && inDisk; // Strictly forbidden when source is MIX or BAG
+    const effClip = getEffectiveClipboardSummary();
+    const hasClip = !!(effClip && effClip.count > 0);
+    const clipBagIncompatible = !!(hasClip && inBag && effClip.bagCompatible === false);
+    const canPaste = isExplorer && hasLocation && hasClip && !clipBagIncompatible;
+    const canCut = hasSelection;
     const hasOpenPip = typeof _uiPipCountProvider === 'function' && Number(_uiPipCountProvider() || 0) > 0;
     const winState = typeof _uiWindowStateProvider === 'function' ? (_uiWindowStateProvider() || null) : null;
     const winTabCount = (winState && Number.isFinite(Number(winState.tabCount)))
@@ -1175,13 +1173,10 @@ export function updateToolbarState() {
             btn.classList.toggle('active', !!activeMap[action]);
         }
         if (action === 'cut') {
-            btn.setAttribute(
-                'data-tooltip',
-                (inMix || inBag) ? t('tt_cut_disabled_mix') : t('tt_cut')
-            );
+            btn.setAttribute('data-tooltip', t('tt_cut'));
         }
-        if (action === 'paste' && clipCutBlocked) {
-            btn.setAttribute('data-tooltip', t('tt_paste_blocked_mix'));
+        if (action === 'paste' && clipBagIncompatible) {
+            btn.setAttribute('data-tooltip', t('tt_paste_bag_audio_only'));
         } else if (action === 'paste') {
             btn.setAttribute('data-tooltip', t('tt_paste'));
         }

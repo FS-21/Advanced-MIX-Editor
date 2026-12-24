@@ -133,10 +133,10 @@ function _tabsTabTooltip(tab) {
     };
     const fmtPane = (p) => (p && p.location ? fmtLoc(p.location) : '');
     const leftTxt = fmtPane(tab.leftPane);
-    if (tab.splitEnabled && tab.rightPane) {
-        return t('tab_split_tooltip', { left: leftTxt, right: fmtPane(tab.rightPane) });
-    }
-    return leftTxt;
+    const baseTip = (tab.splitEnabled && tab.rightPane)
+        ? t('tab_split_tooltip', { left: leftTxt, right: fmtPane(tab.rightPane) })
+        : leftTxt;
+    return tab.pinned ? `${baseTip}\n${t('tab_pinned_tip')}` : baseTip;
 }
 
 function _tabsIsStale(tab) {
@@ -298,6 +298,7 @@ export function serializeTabSnapshot(tabOrId) {
     const splitRatio = Number.isFinite(ratioRaw) ? Math.max(0.15, Math.min(0.85, ratioRaw)) : 0.5;
     return {
         kind: 'explorer',
+        pinned: Boolean(tab.pinned),
         splitEnabled: Boolean(tab.splitEnabled),
         splitRatio,
         activeSide: tab.activePaneSide === 'right' ? 'right' : 'left',
@@ -345,6 +346,7 @@ export async function restoreTabSnapshots(snapshots, opts = {}) {
         const leftSnap = snap.leftPane || (snap.leftLocation ? { location: snap.leftLocation } : null);
         const leftPane = _tabsHydratePaneSnapshot(leftSnap) || createPaneState(_tabsDefaultLocation());
         const tab = createExplorerTab(leftPane.location);
+        tab.pinned = Boolean(snap.pinned);
         tab.leftPane = leftPane;
         const ratioRaw = Number(snap.splitRatio);
         tab.splitRatio = Number.isFinite(ratioRaw) ? Math.max(0.15, Math.min(0.85, ratioRaw)) : 0.5;
@@ -362,7 +364,12 @@ export async function restoreTabSnapshots(snapshots, opts = {}) {
             tab.savedSplitPane = _tabsHydratePaneSnapshot(rightSnap);
         }
 
-        state.tabs.push(tab);
+        if (tab.pinned) {
+            const pinnedCount = state.tabs.filter((item) => item && item.pinned).length;
+            state.tabs.splice(pinnedCount, 0, tab);
+        } else {
+            state.tabs.push(tab);
+        }
         created.push(tab);
 
         if (tab.leftPane && tab.leftPane.location) {
@@ -490,10 +497,11 @@ export async function openNewExplorerTab(location = null, opts = {}) {
     }
 
     const tab = createExplorerTab(targetLoc);
+    const pinnedCount = state.tabs.filter((item) => item && item.pinned).length;
     if (insertAfterActive && state.activeTabId) {
         const activeIdx = state.tabs.findIndex((t) => t.id === state.activeTabId);
         if (activeIdx >= 0) {
-            state.tabs.splice(activeIdx + 1, 0, tab);
+            state.tabs.splice(Math.max(pinnedCount, activeIdx + 1), 0, tab);
         } else {
             state.tabs.push(tab);
         }
@@ -543,9 +551,10 @@ export function openSearchTab(initialScopes = [], initialQuery = '', opts = {}) 
     tab.useAllTabsScope = !!useAllTabs;
     void useActivePane;
 
+    const pinnedCount = state.tabs.filter((item) => item && item.pinned).length;
     const activeIdx = state.tabs.findIndex((t) => t.id === state.activeTabId);
     if (activeIdx >= 0) {
-        state.tabs.splice(activeIdx + 1, 0, tab);
+        state.tabs.splice(Math.max(pinnedCount, activeIdx + 1), 0, tab);
     } else {
         state.tabs.push(tab);
     }
@@ -584,11 +593,37 @@ export function switchRelativeTab(delta) {
     switchTab(state.tabs[nextIdx].id);
 }
 
-export async function closeTab(tabId) {
+export function togglePinTab(tabId) {
+    const idx = state.tabs.findIndex((item) => item && item.id === tabId);
+    if (idx === -1) return false;
+    const tab = state.tabs[idx];
+    if (!tab || tab.kind !== 'explorer') return false;
+
+    const nextPinned = !tab.pinned;
+    tab.pinned = nextPinned;
+    state.tabs.splice(idx, 1);
+
+    let pinnedCount = 0;
+    for (let i = 0; i < state.tabs.length; i++) {
+        if (state.tabs[i] && state.tabs[i].pinned) pinnedCount++;
+    }
+    state.tabs.splice(pinnedCount, 0, tab);
+
+    renderTabs();
+    _tabsScrollActiveIntoView();
+    savePersistedState();
+    return nextPinned;
+}
+
+export async function closeTab(tabId, opts = {}) {
     const idx = state.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
 
     const tab = state.tabs[idx];
+    if (tab && tab.pinned && !(opts && opts.force)) {
+        showNotification(t('tab_pinned_close_guard'), 'info', 2500);
+        return;
+    }
     const snap = _tabsSnapshotForReopen(tab);
     if (snap) {
         state.closedTabs.push(snap);
@@ -686,7 +721,8 @@ export async function duplicateTab(tabId) {
         copy.rightPane = createPaneState(cloneLocation(src.rightPane.location));
     }
 
-    state.tabs.splice(idx + 1, 0, copy);
+    const pinnedCount = state.tabs.filter((item) => item && item.pinned).length;
+    state.tabs.splice(Math.max(pinnedCount, idx + 1), 0, copy);
     switchTab(copy.id);
 
     await loadPaneLocation(copy.leftPane, leftLoc, { pushHistory: false });
@@ -701,18 +737,22 @@ export async function closeOtherTabs(keptTabId) {
     const kept = state.tabs.find((t) => t.id === keptTabId);
     if (!kept) return;
 
+    const remaining = [];
     for (let i = 0; i < state.tabs.length; i++) {
-        const t = state.tabs[i];
-        if (t.id === keptTabId) continue;
-        const snap = _tabsSnapshotForReopen(t);
+        const cur = state.tabs[i];
+        if (cur.id === keptTabId || cur.pinned) {
+            remaining.push(cur);
+            continue;
+        }
+        const snap = _tabsSnapshotForReopen(cur);
         if (snap) {
             state.closedTabs.push(snap);
             if (state.closedTabs.length > 25) state.closedTabs.shift();
         }
-        _tabsCleanupTabResources(t);
+        _tabsCleanupTabResources(cur);
     }
 
-    state.tabs = [kept];
+    state.tabs = remaining.length > 0 ? remaining : [kept];
     state.activeTabId = kept.id;
     if (kept.kind === 'explorer') _tabsLastExplorerTabId = kept.id;
     renderTabs();
@@ -721,13 +761,30 @@ export async function closeOtherTabs(keptTabId) {
 }
 
 export async function closeAllTabs() {
+    const remaining = [];
     for (let i = 0; i < state.tabs.length; i++) {
-        const snap = _tabsSnapshotForReopen(state.tabs[i]);
+        const cur = state.tabs[i];
+        if (cur && cur.pinned) {
+            remaining.push(cur);
+            continue;
+        }
+        const snap = _tabsSnapshotForReopen(cur);
         if (snap) {
             state.closedTabs.push(snap);
             if (state.closedTabs.length > 25) state.closedTabs.shift();
         }
-        _tabsCleanupTabResources(state.tabs[i]);
+        _tabsCleanupTabResources(cur);
+    }
+    if (remaining.length > 0) {
+        state.tabs = remaining;
+        if (!remaining.some((item) => item.id === state.activeTabId)) {
+            state.activeTabId = remaining[0].id;
+            if (remaining[0].kind === 'explorer') _tabsLastExplorerTabId = remaining[0].id;
+        }
+        renderTabs();
+        renderActiveTabWorkspace();
+        savePersistedState();
+        return;
     }
     state.tabs = [];
     state.activeTabId = null;
@@ -859,6 +916,7 @@ function _tabsMoveTab(fromId, toId) {
     const fromIdx = state.tabs.findIndex((t) => t.id === fromId);
     const toIdx = state.tabs.findIndex((t) => t.id === toId);
     if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    if (Boolean(state.tabs[fromIdx].pinned) !== Boolean(state.tabs[toIdx].pinned)) return;
 
     const [moved] = state.tabs.splice(fromIdx, 1);
     state.tabs.splice(toIdx, 0, moved);
@@ -919,17 +977,19 @@ function _tabsRenderDropdownList() {
             : (isBag ? ICONS.bag : (isMix ? ICONS.mix : ICONS.folder));
 
         const item = document.createElement('div');
-        item.className = `tabs-list-item ${isActive ? 'selected' : ''} ${!canClose ? 'single-tab' : ''}`;
+        const isPinned = !!tab.pinned;
+        item.className = `tabs-list-item ${isActive ? 'selected' : ''} ${isPinned ? 'pinned' : ''} ${!canClose ? 'single-tab' : ''}`;
         item.setAttribute('data-tooltip', tip);
         item.innerHTML = `
             <span class="tab-icon ${iconCls}">${iconSvg}</span>
             <div class="tabs-list-title">${escapeHtml(title)}</div>
+            ${isPinned ? `<span class="tabs-list-pin-icon" aria-hidden="true">${ICONS.pin}</span>` : ''}
             ${isStale ? `<span class="tab-stale-icon" data-tooltip="${escapeHtml(t('tab_stale_short'))}">↻</span>` : ''}
             <div class="tabs-list-status-container">
                 ${isStale ? '<div class="status-stale"></div>' : ''}
                 ${tab.splitEnabled ? '<div class="status-split"></div>' : ''}
             </div>
-            <div class="tabs-list-close" ${!canClose ? 'style="display:none"' : ''}>&times;</div>
+            <div class="tabs-list-close" ${(!canClose || isPinned) ? 'style="display:none"' : ''}>&times;</div>
         `;
 
         item.addEventListener('click', (e) => {
@@ -994,7 +1054,9 @@ async function _tabsOpenContextMenu(tab, x, y) {
 
     const otherWindows = getOtherAppWindows();
     const canDetach = state.tabs.length > 1;
-    const canClose = state.tabs.length > 1;
+    const canClose = state.tabs.length > 1 && !tab.pinned;
+    const hasOtherUnpinned = state.tabs.some((item) => item && item.id !== tab.id && !item.pinned);
+    const hasAnyUnpinned = state.tabs.some((item) => item && !item.pinned);
 
     const items = [
         {
@@ -1007,6 +1069,12 @@ async function _tabsOpenContextMenu(tab, x, y) {
             label: t('ctx_tab_duplicate'),
             icon: 'duplicate',
             onClick: () => duplicateTab(tab.id)
+        },
+        {
+            label: tab.pinned ? t('ctx_tab_unpin') : t('ctx_tab_pin'),
+            icon: 'pin',
+            disabled: tab.kind !== 'explorer',
+            onClick: () => togglePinTab(tab.id)
         },
         {
             label: tab.splitEnabled ? t('tab_ctx_disable_split') : t('tab_ctx_enable_split'),
@@ -1059,11 +1127,12 @@ async function _tabsOpenContextMenu(tab, x, y) {
         { type: 'separator' },
         {
             label: t('ctx_tab_close_others'),
-            disabled: !canClose,
+            disabled: !hasOtherUnpinned,
             onClick: () => closeOtherTabs(tab.id)
         },
         {
             label: t('ctx_tab_close_all'),
+            disabled: !hasAnyUnpinned,
             onClick: () => closeAllTabs()
         },
         {
@@ -1089,9 +1158,16 @@ export function renderTabs() {
 
     container.innerHTML = '';
 
+    let lastPinnedIdx = -1;
+    for (let i = 0; i < state.tabs.length; i++) {
+        if (state.tabs[i] && state.tabs[i].pinned) lastPinnedIdx = i;
+    }
+
     for (let i = 0; i < state.tabs.length; i++) {
         const tab = state.tabs[i];
         const isActive = tab.id === state.activeTabId;
+        const isPinned = !!tab.pinned;
+        const isPinnedLast = isPinned && i === lastPinnedIdx && lastPinnedIdx < state.tabs.length - 1;
         const isStale = _tabsIsStale(tab);
         const title = _tabsTabTitle(tab);
         const tip = _tabsTabTooltip(tab);
@@ -1109,7 +1185,7 @@ export function renderTabs() {
         if (tab.kind === 'search' && tab.searching) statusStrips.push('<div class="status-search"></div>');
 
         const tabEl = document.createElement('div');
-        tabEl.className = `chrome-tab ${isActive ? 'active' : ''}`;
+        tabEl.className = `chrome-tab ${isActive ? 'active' : ''}${isPinned ? ' pinned' : ''}${isPinnedLast ? ' pinned-last' : ''}`;
         tabEl.setAttribute('role', 'tab');
         tabEl.setAttribute('aria-selected', isActive ? 'true' : 'false');
         tabEl.setAttribute('data-tab-id', tab.id);
@@ -1120,6 +1196,7 @@ export function renderTabs() {
             <span class="tab-icon ${iconCls}">${iconSvg}</span>
             <div class="tab-title">${escapeHtml(title)}</div>
             ${isStale ? `<span class="tab-stale-icon" data-tooltip="${escapeHtml(t('tab_stale_reload_tip'))}">↻</span>` : ''}
+            ${isPinned ? `<span class="tab-pin-icon" aria-hidden="true">${ICONS.pin}</span>` : ''}
             <button type="button" class="tab-close" aria-label="${escapeHtml(t('tab_close_aria'))}">&times;</button>
         `;
 
@@ -1131,7 +1208,9 @@ export function renderTabs() {
         tabEl.addEventListener('auxclick', (e) => {
             if (e.button === 1) {
                 e.preventDefault();
-                closeTab(tab.id);
+                if (!tab.pinned) {
+                    closeTab(tab.id);
+                }
             }
         });
 

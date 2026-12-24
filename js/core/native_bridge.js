@@ -327,6 +327,22 @@ export const api = {
         return this.open_in_os_explorer(args);
     },
 
+    write_os_file_clipboard({ items, isCut = false }) {
+        return _bridgeInvoke('write_os_file_clipboard', { items, isCut: !!isCut });
+    },
+
+    read_os_file_clipboard() {
+        return _bridgeInvoke('read_os_file_clipboard');
+    },
+
+    probe_os_file_clipboard() {
+        return _bridgeInvoke('probe_os_file_clipboard');
+    },
+
+    clear_os_file_clipboard_if_seq({ expectedSeq = null } = {}) {
+        return _bridgeInvoke('clear_os_file_clipboard_if_seq', { expectedSeq });
+    },
+
     open_url({ url }) {
         return _bridgeInvoke('open_url', { url });
     },
@@ -1741,6 +1757,45 @@ export const api = {
         return this.exportHvaData(args);
     },
 
+    vxlClipboardCopy({ sessionId, partIndex = 0, sectionIndices, sourceName = null }) {
+        return _bridgeInvoke('vxl_clipboard_copy', {
+            sessionId,
+            partIndex,
+            sectionIndices,
+            sourceName
+        });
+    },
+    vxl_clipboard_copy(args) {
+        return this.vxlClipboardCopy(args);
+    },
+
+    vxlClipboardInfo() {
+        return _bridgeInvoke('vxl_clipboard_info');
+    },
+    vxl_clipboard_info() {
+        return this.vxlClipboardInfo();
+    },
+
+    vxlClipboardClear() {
+        return _bridgeInvoke('vxl_clipboard_clear');
+    },
+    vxl_clipboard_clear() {
+        return this.vxlClipboardClear();
+    },
+
+    lookupVxlTurretOffset({ target, location, partnerLocation = null, profileDir = null, isTsHint = false }) {
+        return _bridgeInvoke('lookup_vxl_turret_offset', {
+            target,
+            location,
+            partnerLocation,
+            profileDir,
+            isTsHint
+        });
+    },
+    lookup_vxl_turret_offset(args) {
+        return this.lookupVxlTurretOffset(args);
+    },
+
     editVxlFile({
         target,
         destLocation,
@@ -1748,7 +1803,8 @@ export const api = {
         op,
         conflictPolicy = 'rename',
         expectedDestGeneration = null,
-        sourcePaneId = null
+        sourcePaneId = null,
+        hvaSyncTarget = null
     }) {
         return _bridgeInvoke('edit_vxl_file', {
             target,
@@ -1757,7 +1813,8 @@ export const api = {
             op,
             conflictPolicy,
             expectedDestGeneration,
-            sourcePaneId
+            sourcePaneId,
+            hvaSyncTarget
         });
     },
     edit_vxl_file(args) {

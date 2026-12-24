@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AmeError, AmeResult};
 use crate::media::hva::{
     collect_hva_diagnostics, decode_fixed_name_16, encode_fixed_name_16, matrix_all_finite,
-    matrix_det_3x3, matrix_is_orthonormal, pair_hva_to_vxl, HvaDocument,
+    matrix_det_3x3, matrix_is_orthonormal, pair_hva_to_vxl, HvaDocument, HvaSectionSource,
+    HvaSectionSyncPlanEntry,
 };
 use crate::media::pal::{encode_westwood_pal, expand_6bit_to_8bit};
 use crate::media::quantize::apply_palette;
@@ -1530,6 +1531,335 @@ pub fn pack_vxl_part_mesh_binary(
     out
 }
 
+/// One transferable VXL section bundled with its optional source HVA animation track.
+#[derive(Debug, Clone)]
+pub struct VxlSectionTransferItem {
+    pub section: VxlSection,
+    pub hva_frames: Option<Vec<[f32; 12]>>,
+}
+
+/// Produces a unique printable-ASCII section name (`1..=15` bytes) relative to `existing`.
+pub fn make_unique_section_name(desired: &str, existing: &[String]) -> String {
+    let cleaned: String = desired
+        .trim()
+        .bytes()
+        .filter(|&b| (0x20..=0x7E).contains(&b))
+        .take(15)
+        .map(|b| b as char)
+        .collect();
+    let base = if cleaned.is_empty() {
+        "SEC".to_string()
+    } else {
+        cleaned
+    };
+
+    let taken = |cand: &str| existing.iter().any(|e| e.eq_ignore_ascii_case(cand));
+    if !taken(&base) {
+        return base;
+    }
+
+    for n in 2usize..=9999 {
+        let suffix = format!("_{n}");
+        let max_stem = 15usize.saturating_sub(suffix.len());
+        let stem = if base.len() > max_stem {
+            &base[..max_stem]
+        } else {
+            &base
+        };
+        let cand = format!("{stem}{suffix}");
+        if !taken(&cand) {
+            return cand;
+        }
+    }
+    base
+}
+
+/// Converts a single section's normal indices to `target_type` (`2` = TS 36, `4` = RA2 244).
+pub fn convert_section_normal_type(sec: &mut VxlSection, target_type: u8) -> AmeResult<bool> {
+    if target_type != NORMAL_TYPE_TS && target_type != NORMAL_TYPE_RA2 {
+        return Err(AmeError::DecodeError(format!(
+            "Unsupported VXL normal_type {target_type} (expected 2 for TS or 4 for RA2/YR)"
+        )));
+    }
+    if sec.normal_type == target_type {
+        return Ok(false);
+    }
+    let old_type = sec.normal_type;
+    let mut lut = [0u8; 256];
+    for i in 0..256usize {
+        let n = lookup_normal(old_type, i as u8);
+        lut[i] = find_nearest_normal(target_type, n);
+    }
+    for v in &mut sec.voxels {
+        v.normal = lut[v.normal as usize];
+    }
+    sec.normal_type = target_type;
+    sec.recompute_stats();
+    Ok(true)
+}
+
+fn normalize_section_indices(indices: &[usize], len: usize) -> Vec<usize> {
+    let mut set = BTreeSet::new();
+    for &i in indices {
+        if i < len {
+            set.insert(i);
+        }
+    }
+    set.into_iter().collect()
+}
+
+/// Duplicates the selected sections immediately after the last selected index, assigning unique
+/// section names and returning the matching companion-HVA sync plan.
+pub fn duplicate_vxl_sections(
+    doc: &mut VxlDocument,
+    section_indices: &[usize],
+) -> AmeResult<(String, Vec<HvaSectionSyncPlanEntry>)> {
+    let old_len = doc.sections.len();
+    let idxs = normalize_section_indices(section_indices, old_len);
+    if idxs.is_empty() {
+        return Err(AmeError::DecodeError(
+            "Select at least one VXL section to duplicate.".to_string(),
+        ));
+    }
+    if old_len.saturating_add(idxs.len()) > MAX_VXL_SECTIONS {
+        return Err(AmeError::DecodeError(format!(
+            "Duplicating {} section(s) would exceed the maximum of {MAX_VXL_SECTIONS} sections.",
+            idxs.len()
+        )));
+    }
+
+    let insert_at = idxs.last().copied().unwrap_or(0) + 1;
+    let mut existing_names: Vec<String> = doc.section_names();
+    let mut copies: Vec<(usize, VxlSection)> = Vec::with_capacity(idxs.len());
+    for &src_idx in &idxs {
+        let mut clone = doc.sections[src_idx].clone();
+        let new_name = make_unique_section_name(&clone.name, &existing_names);
+        clone.name = new_name.clone();
+        existing_names.push(new_name);
+        copies.push((src_idx, clone));
+    }
+
+    let mut plan: Vec<HvaSectionSyncPlanEntry> = Vec::with_capacity(old_len + copies.len());
+    let mut new_sections: Vec<VxlSection> = Vec::with_capacity(old_len + copies.len());
+
+    for (orig_idx, sec) in doc.sections.drain(..).enumerate() {
+        if orig_idx == insert_at {
+            for (src_idx, dup) in copies.drain(..) {
+                plan.push(HvaSectionSyncPlanEntry {
+                    new_name: dup.name.clone(),
+                    source: HvaSectionSource::ExistingVxlSection(src_idx),
+                });
+                new_sections.push(dup);
+            }
+        }
+        plan.push(HvaSectionSyncPlanEntry {
+            new_name: sec.name.clone(),
+            source: HvaSectionSource::ExistingVxlSection(orig_idx),
+        });
+        new_sections.push(sec);
+    }
+    for (src_idx, dup) in copies {
+        plan.push(HvaSectionSyncPlanEntry {
+            new_name: dup.name.clone(),
+            source: HvaSectionSource::ExistingVxlSection(src_idx),
+        });
+        new_sections.push(dup);
+    }
+
+    doc.sections = new_sections;
+    doc.num_limbs_header_2 = doc.sections.len() as u32;
+    let summary = format!(
+        "Duplicated {} section(s) (now {} section(s)).",
+        idxs.len(),
+        doc.sections.len()
+    );
+    Ok((summary, plan))
+}
+
+/// Deletes the selected sections (preserving at least 1 section) and returns the companion-HVA sync plan.
+pub fn delete_vxl_sections(
+    doc: &mut VxlDocument,
+    section_indices: &[usize],
+) -> AmeResult<(String, Vec<HvaSectionSyncPlanEntry>)> {
+    let old_len = doc.sections.len();
+    let idxs = normalize_section_indices(section_indices, old_len);
+    if idxs.is_empty() {
+        return Err(AmeError::DecodeError(
+            "Select at least one VXL section to delete.".to_string(),
+        ));
+    }
+    if idxs.len() >= old_len {
+        return Err(AmeError::DecodeError(
+            "Cannot delete every section; a VXL file must keep at least 1 section.".to_string(),
+        ));
+    }
+
+    let drop_set: BTreeSet<usize> = idxs.iter().copied().collect();
+    let mut plan = Vec::with_capacity(old_len - idxs.len());
+    let mut kept = Vec::with_capacity(old_len - idxs.len());
+
+    for (orig_idx, sec) in doc.sections.drain(..).enumerate() {
+        if drop_set.contains(&orig_idx) {
+            continue;
+        }
+        plan.push(HvaSectionSyncPlanEntry {
+            new_name: sec.name.clone(),
+            source: HvaSectionSource::ExistingVxlSection(orig_idx),
+        });
+        kept.push(sec);
+    }
+
+    doc.sections = kept;
+    doc.num_limbs_header_2 = doc.sections.len() as u32;
+    let summary = format!(
+        "Deleted {} section(s) ({} remaining).",
+        idxs.len(),
+        doc.sections.len()
+    );
+    Ok((summary, plan))
+}
+
+/// Reorders sections according to `order` (a strict permutation of `0..sections.len()`) and returns
+/// the matching companion-HVA sync plan.
+pub fn reorder_vxl_sections(
+    doc: &mut VxlDocument,
+    order: &[usize],
+) -> AmeResult<(String, Vec<HvaSectionSyncPlanEntry>)> {
+    let n = doc.sections.len();
+    if order.len() != n {
+        return Err(AmeError::DecodeError(format!(
+            "Reorder permutation length ({}) does not match VXL section count ({n}).",
+            order.len()
+        )));
+    }
+    let mut seen = vec![false; n];
+    for &idx in order {
+        if idx >= n || seen[idx] {
+            return Err(AmeError::DecodeError(
+                "Section reorder list must contain each section index exactly once.".to_string(),
+            ));
+        }
+        seen[idx] = true;
+    }
+
+    let old_sections: Vec<Option<VxlSection>> = doc.sections.drain(..).map(Some).collect();
+    let mut slots = old_sections;
+    let mut reordered = Vec::with_capacity(n);
+    let mut plan = Vec::with_capacity(n);
+    for &orig_idx in order {
+        let sec = slots[orig_idx]
+            .take()
+            .expect("validated permutation index");
+        plan.push(HvaSectionSyncPlanEntry {
+            new_name: sec.name.clone(),
+            source: HvaSectionSource::ExistingVxlSection(orig_idx),
+        });
+        reordered.push(sec);
+    }
+
+    doc.sections = reordered;
+    doc.num_limbs_header_2 = doc.sections.len() as u32;
+    Ok((format!("Reordered {n} VXL section(s)."), plan))
+}
+
+/// Inserts copied or imported sections at `insert_at` (clamped to `0..=sections.len()`), optionally
+/// converting normals to match the destination VXL's primary normal table, and returns the matching
+/// companion-HVA sync plan.
+pub fn insert_vxl_sections(
+    doc: &mut VxlDocument,
+    items: Vec<VxlSectionTransferItem>,
+    insert_at: Option<usize>,
+    convert_normals: bool,
+) -> AmeResult<(String, Vec<HvaSectionSyncPlanEntry>)> {
+    if items.is_empty() {
+        return Err(AmeError::DecodeError(
+            "No VXL sections provided to insert.".to_string(),
+        ));
+    }
+    let old_len = doc.sections.len();
+    let add_count = items.len();
+    if old_len.saturating_add(add_count) > MAX_VXL_SECTIONS {
+        return Err(AmeError::DecodeError(format!(
+            "Inserting {add_count} section(s) would exceed the maximum of {MAX_VXL_SECTIONS} sections."
+        )));
+    }
+
+    let target_normal_type = if doc.primary_normal_type() == NORMAL_TYPE_TS {
+        NORMAL_TYPE_TS
+    } else {
+        NORMAL_TYPE_RA2
+    };
+    let pos = insert_at.unwrap_or(old_len).min(old_len);
+    let mut existing_names = doc.section_names();
+    let mut converted_count = 0usize;
+
+    let mut prepared: Vec<(VxlSection, Option<Vec<[f32; 12]>>)> = Vec::with_capacity(add_count);
+    for mut item in items {
+        if convert_normals && item.section.normal_type != target_normal_type {
+            if convert_section_normal_type(&mut item.section, target_normal_type)? {
+                converted_count += 1;
+            }
+        } else {
+            item.section.recompute_stats();
+        }
+        let unique_name = make_unique_section_name(&item.section.name, &existing_names);
+        item.section.name = unique_name.clone();
+        existing_names.push(unique_name);
+        prepared.push((item.section, item.hva_frames));
+    }
+
+    let mut new_sections = Vec::with_capacity(old_len + add_count);
+    let mut plan = Vec::with_capacity(old_len + add_count);
+
+    for (orig_idx, sec) in doc.sections.drain(..).enumerate() {
+        if orig_idx == pos {
+            for (inc_sec, hva_frames) in prepared.drain(..) {
+                plan.push(HvaSectionSyncPlanEntry {
+                    new_name: inc_sec.name.clone(),
+                    source: HvaSectionSource::Imported {
+                        frames: hva_frames,
+                        fallback_transform: inc_sec.transform,
+                        section_scale: inc_sec.scale,
+                    },
+                });
+                new_sections.push(inc_sec);
+            }
+        }
+        plan.push(HvaSectionSyncPlanEntry {
+            new_name: sec.name.clone(),
+            source: HvaSectionSource::ExistingVxlSection(orig_idx),
+        });
+        new_sections.push(sec);
+    }
+    for (inc_sec, hva_frames) in prepared {
+        plan.push(HvaSectionSyncPlanEntry {
+            new_name: inc_sec.name.clone(),
+            source: HvaSectionSource::Imported {
+                frames: hva_frames,
+                fallback_transform: inc_sec.transform,
+                section_scale: inc_sec.scale,
+            },
+        });
+        new_sections.push(inc_sec);
+    }
+
+    doc.sections = new_sections;
+    doc.num_limbs_header_2 = doc.sections.len() as u32;
+
+    let summary = if converted_count > 0 {
+        format!(
+            "Added {add_count} section(s) (converted normals on {converted_count}; now {} section(s)).",
+            doc.sections.len()
+        )
+    } else {
+        format!(
+            "Added {add_count} section(s) (now {} section(s)).",
+            doc.sections.len()
+        )
+    };
+    Ok((summary, plan))
+}
+
 /// Converts every section's normal table to `target_type` (`2` = TS 36, `4` = RA2 244),
 /// either remapping existing disk normals or baking fresh smooth normals from 3D occupancy geometry.
 pub fn convert_normal_type(
@@ -2412,5 +2742,47 @@ mod tests {
         let report = export_vxl_report(&[("cube.vxl", &doc, Some(&hva), &[])]);
         assert!(report.contains("Worst-case bounds:"));
         assert!(report.contains("'BODY'"));
+    }
+
+    #[test]
+    fn structural_section_ops_duplicate_reorder_insert_and_delete() {
+        let mut doc = make_cube_vxl(2, NORMAL_TYPE_RA2, 20, 10);
+        assert_eq!(doc.sections.len(), 1);
+
+        // Duplicate single section with unique name suffix
+        let (dup_msg, dup_plan) = duplicate_vxl_sections(&mut doc, &[0]).expect("duplicate");
+        assert!(dup_msg.contains("Duplicated 1"));
+        assert_eq!(doc.section_names(), vec!["BODY", "BODY_2"]);
+        assert_eq!(dup_plan.len(), 2);
+
+        // Insert a TS-normal section with auto-conversion to RA2 normals and collision dedup
+        let mut ts_doc = make_cube_vxl(2, NORMAL_TYPE_TS, 30, 5);
+        ts_doc.sections[0].name = "BODY".to_string();
+        let incoming = vec![VxlSectionTransferItem {
+            section: ts_doc.sections.remove(0),
+            hva_frames: None,
+        }];
+        let (ins_msg, ins_plan) =
+            insert_vxl_sections(&mut doc, incoming, Some(1), true).expect("insert");
+        assert!(ins_msg.contains("converted normals"));
+        assert_eq!(doc.section_names(), vec!["BODY", "BODY_3", "BODY_2"]);
+        assert_eq!(doc.sections[1].normal_type, NORMAL_TYPE_RA2);
+        assert_eq!(ins_plan.len(), 3);
+
+        // Reorder sections
+        let (_, reo_plan) = reorder_vxl_sections(&mut doc, &[2, 0, 1]).expect("reorder");
+        assert_eq!(doc.section_names(), vec!["BODY_2", "BODY", "BODY_3"]);
+        assert_eq!(reo_plan.len(), 3);
+        assert!(reorder_vxl_sections(&mut doc, &[0, 0, 1]).is_err());
+
+        // Delete two sections, reject deleting all remaining
+        let (_, del_plan) = delete_vxl_sections(&mut doc, &[0, 2]).expect("delete");
+        assert_eq!(doc.section_names(), vec!["BODY"]);
+        assert_eq!(del_plan.len(), 1);
+        assert!(delete_vxl_sections(&mut doc, &[0]).is_err());
+
+        // Round-trip binary serialization after structural edits
+        let reparsed = parse_vxl(&write_vxl(&doc).expect("write")).expect("parse");
+        assert_eq!(reparsed.section_names(), vec!["BODY"]);
     }
 }

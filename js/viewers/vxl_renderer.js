@@ -698,7 +698,7 @@ function _vxlrBuildShadowProjMat4Col(lightDir, groundZ) {
     ]);
 }
 
-function _vxlrResolvePartSectionMatrix(part, sec, frameFloat, interpolateHva, turretYawRad, barrelPitchRad, turretPivot) {
+function _vxlrResolvePartSectionMatrix(part, sec, frameFloat, interpolateHva, turretYawRad, barrelPitchRad, turretPivot, turretOffsetWorld = 0) {
     const hva = part.hva;
     let m = null;
     if (hva && Array.isArray(hva.matrices) && hva.numFrames > 0 && hva.numSections > 0) {
@@ -741,6 +741,10 @@ function _vxlrResolvePartSectionMatrix(part, sec, frameFloat, interpolateHva, tu
         const pv = turretPivot || [m[3], m[7], m[11]];
         const rYaw = _vxlrRotZAround(turretYawRad, pv[0], pv[1], pv[2]);
         m = _vxlrMul3x4(rYaw, m);
+    }
+    if ((role === 'turret' || role === 'barrel') && Number.isFinite(turretOffsetWorld) && Math.abs(turretOffsetWorld) > 1e-6) {
+        m = m.slice(0, 12);
+        m[3] += turretOffsetWorld;
     }
     return m;
 }
@@ -1302,6 +1306,8 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
         interpolateHva: initialOpts.interpolateHva !== false,
         turretYawDeg: Number(initialOpts.turretYawDeg) || 0,
         barrelPitchDeg: Number(initialOpts.barrelPitchDeg) || 0,
+        turretOffsetLeptons: Number(initialOpts.turretOffsetLeptons) || 0,
+        defaultCellWidthPx: Number(initialOpts.defaultCellWidthPx) === 48 ? 48 : 60,
         worstBoundsMin: [-12, -12, 0],
         worstBoundsMax: [12, 12, 12],
         worstCenter: [0, 0, 6],
@@ -1932,6 +1938,15 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
         });
     };
 
+    const resolveTurretOffsetWorld = () => {
+        const lep = Number(st.turretOffsetLeptons) || 0;
+        if (!Number.isFinite(lep) || Math.abs(lep) < 1e-6) return 0;
+        const cellPx = st.isoGrid === 'ts'
+            ? 48
+            : (st.isoGrid === 'ra2' ? 60 : (Number(st.defaultCellWidthPx) === 48 ? 48 : 60));
+        return lep * (cellPx / (Math.SQRT2 * 256));
+    };
+
     const computeTurretPivot = () => {
         for (let p = 0; p < partsData.length; p++) {
             const pd = partsData[p];
@@ -1968,6 +1983,7 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
         const turretYawRad = (st.turretYawDeg * Math.PI) / 180;
         const barrelPitchRad = (st.barrelPitchDeg * Math.PI) / 180;
         const turretPivot = computeTurretPivot();
+        const turretOffsetWorld = resolveTurretOffsetWorld();
 
         gl.viewport(0, 0, targetW, targetH);
         gl.enable(gl.DEPTH_TEST);
@@ -2045,7 +2061,7 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
 
                 const m34 = _vxlrResolvePartSectionMatrix(
                     pd.info, secInfo, st.frameFloat, st.interpolateHva,
-                    turretYawRad, barrelPitchRad, turretPivot
+                    turretYawRad, barrelPitchRad, turretPivot, turretOffsetWorld
                 );
                 const det = _vxlrDet3(m34[0], m34[1], m34[2], m34[4], m34[5], m34[6], m34[8], m34[9], m34[10]);
                 const baseId = nextBaseId;
@@ -2277,6 +2293,7 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
         const turretYawRad = (st.turretYawDeg * Math.PI) / 180;
         const barrelPitchRad = (st.barrelPitchDeg * Math.PI) / 180;
         const turretPivot = computeTurretPivot();
+        const turretOffsetWorld = resolveTurretOffsetWorld();
 
         targetCtx.clearRect(0, 0, targetW, targetH);
         if (!isShadowMask) {
@@ -2352,7 +2369,7 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
                 if (!sec) continue;
                 const m = _vxlrResolvePartSectionMatrix(
                     pd.info, sec, st.frameFloat, st.interpolateHva,
-                    turretYawRad, barrelPitchRad, turretPivot
+                    turretYawRad, barrelPitchRad, turretPivot, turretOffsetWorld
                 );
                 draws2d.push({ secInfo: sec, m34: m, occBox: getMeshSectionOccBox(pd.mesh, ms) });
                 const mb = sec.minBounds;
@@ -2610,6 +2627,7 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
         const turretYawRad = (st.turretYawDeg * Math.PI) / 180;
         const barrelPitchRad = (st.barrelPitchDeg * Math.PI) / 180;
         const turretPivot = computeTurretPivot();
+        const turretOffsetWorld = resolveTurretOffsetWorld();
         for (let p = 0; p < partsData.length; p++) {
             const pd = partsData[p];
             if (!pd || !pd.visible || !pd.info || !pd.mesh) continue;
@@ -2623,7 +2641,7 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
                 if (!sec || !sec.minBounds || !sec.boundScale || !fd || ms.faceCount <= 0) continue;
                 const m = _vxlrResolvePartSectionMatrix(
                     pd.info, sec, st.frameFloat, st.interpolateHva,
-                    turretYawRad, barrelPitchRad, turretPivot
+                    turretYawRad, barrelPitchRad, turretPivot, turretOffsetWorld
                 );
                 const mb = sec.minBounds;
                 const bs = sec.boundScale;
@@ -3064,8 +3082,9 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
             if (norm.frame !== undefined && norm.frameFloat === undefined) norm.frameFloat = Number(norm.frame) || 0;
             if (norm.turretYaw !== undefined && norm.turretYawDeg === undefined) norm.turretYawDeg = Number(norm.turretYaw) || 0;
             if (norm.barrelPitch !== undefined && norm.barrelPitchDeg === undefined) norm.barrelPitchDeg = Number(norm.barrelPitch) || 0;
-            const pickKeys = ['yawDeg', 'pitchDeg', 'zoom', 'panX', 'panY', 'frameFloat', 'interpolateHva', 'turretYawDeg', 'barrelPitchDeg', 'viewMode'];
-            const bboxKeys = ['frameFloat', 'interpolateHva', 'turretYawDeg', 'barrelPitchDeg'];
+            if (norm.turretOffset !== undefined && norm.turretOffsetLeptons === undefined) norm.turretOffsetLeptons = Number(norm.turretOffset) || 0;
+            const pickKeys = ['yawDeg', 'pitchDeg', 'zoom', 'panX', 'panY', 'frameFloat', 'interpolateHva', 'turretYawDeg', 'barrelPitchDeg', 'turretOffsetLeptons', 'isoGrid', 'defaultCellWidthPx', 'viewMode'];
+            const bboxKeys = ['frameFloat', 'interpolateHva', 'turretYawDeg', 'barrelPitchDeg', 'turretOffsetLeptons', 'isoGrid', 'defaultCellWidthPx'];
             Object.keys(norm).forEach((k) => {
                 if (norm[k] !== undefined && k in st) {
                     if (st[k] !== norm[k]) {
@@ -3383,7 +3402,7 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
                     if (targetSet && !targetSet.has(`${p}:${secIdx}`)) continue;
                     const sec = (!useOriginal && pd.sectionOverrides && pd.sectionOverrides[secIdx]) || infoSecs[secIdx];
                     if (!sec || !sec.minBounds || !sec.boundScale) continue;
-                    const m = _vxlrResolvePartSectionMatrix(pd.info, sec, st.frameFloat, st.interpolateHva, 0, 0, null);
+                    const m = _vxlrResolvePartSectionMatrix(pd.info, sec, st.frameFloat, st.interpolateHva, 0, 0, null, resolveTurretOffsetWorld());
                     entries.push({ partIndex: p, secIndex: secIdx, m34: m.slice(0, 12) });
                     if (!fd || ms.faceCount <= 0) continue;
                     const mb = sec.minBounds;
@@ -3438,7 +3457,7 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
                 }
                 const sec = pd.info.sections[vxlIdx];
                 if (sec) {
-                    const m = _vxlrResolvePartSectionMatrix(pd.info, sec, st.frameFloat, st.interpolateHva, 0, 0, null);
+                    const m = _vxlrResolvePartSectionMatrix(pd.info, sec, st.frameFloat, st.interpolateHva, 0, 0, null, resolveTurretOffsetWorld());
                     const sc = Number.isFinite(sec.scale) && Math.abs(sec.scale) > 1e-6 ? sec.scale : 1.0;
                     return {
                         origin: [m[3] + px * sc, m[7] + py * sc, m[11] + pz * sc],

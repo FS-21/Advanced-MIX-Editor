@@ -3682,3 +3682,504 @@ dialog.vxl-modal-dialog {
     border-color: var(--accent);
     box-shadow: 0 0 0 1px rgba(0, 255, 170, 0.25);
 }
+
+/* VXL Section Management Tools & Multi-Selection */
+.vxl-sec-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
+    background: #121722;
+    border: 1px solid rgba(74, 85, 104, 0.48);
+    border-radius: 4px;
+}
+
+.vxl-sec-tools-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+
+.vxl-sec-sel-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.vxl-sec-mini-btn {
+    padding: 1px 6px;
+    height: 18px;
+    background: rgba(45, 55, 72, 0.72);
+    border: 1px solid var(--border-subtle);
+    border-radius: 3px;
+    color: var(--text-main);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.vxl-sec-mini-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.vxl-sec-tools-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.vxl-chip-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+.vxl-chip-icon-only {
+    padding: 0 6px;
+}
+
+.vxl-chip-danger:hover {
+    background: rgba(239, 68, 68, 0.22);
+    border-color: rgba(248, 113, 113, 0.75);
+    color: #fecaca;
+}
+
+.vxl-sec-clip-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 3px;
+    background: rgba(0, 255, 170, 0.08);
+    border: 1px solid rgba(0, 255, 170, 0.35);
+    font-size: 10.5px;
+    color: #a7f3d0;
+}
+
+.vxl-sec-clip-bar[hidden] {
+    display: none !important;
+}
+
+.vxl-sec-clip-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 10px;
+}
+
+.vxl-sec-clip-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    color: #a7f3d0;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.vxl-sec-clip-clear:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.vxl-sec-clip-clear svg {
+    width: 11px;
+    height: 11px;
+}
+
+.vxl-sec-hva-row {
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.vxl-sec-sync-hva-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: #bae6fd;
+    cursor: pointer;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.vxl-sec-sync-hva-chk input[type="checkbox"] {
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.vxl-sec-sync-hva-chk span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vxl-section-row.is-selected {
+    background: rgba(0, 255, 170, 0.14);
+    outline: 1px solid rgba(0, 255, 170, 0.42);
+}
+
+.vxl-section-row.is-resize-focus {
+    outline-color: rgba(0, 255, 170, 0.78);
+}
+
+/* TurretOffset Stepper (VXL & HVA Inspectors) */
+.vxl-tur-offset-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 11px;
+}
+
+.vxl-tur-offset-lbl {
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.vxl-tur-offset-row .ame-num-stepper {
+    width: 92px;
+    flex: 0 0 auto;
+}
+
+.vxl-tur-offset-inp {
+    width: 56px;
+    height: 22px;
+    padding: 0 4px;
+    background: #0b0e17;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    outline: none;
+}
+
+.vxl-tur-offset-unit {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.vxl-tur-offset-auto {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.vxl-tur-offset-auto input[type="checkbox"] {
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+}
+
+.vxl-tur-offset-src {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #81ffe0;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: rgba(0, 255, 170, 0.08);
+    border: 1px solid rgba(0, 255, 170, 0.28);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vxl-tur-offset-src[hidden] {
+    display: none !important;
+}
+
+.hva-tur-offset-box {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
+    background: #101520;
+    border: 1px solid rgba(74, 85, 104, 0.45);
+    border-radius: 4px;
+}
+
+/* Import Sections from VXL Modal with Live 3D Preview */
+.vxl-imp-source-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.vxl-imp-src-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.vxl-imp-src-select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.vxl-imp-browse-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.vxl-imp-browse-btn svg {
+    width: 13px;
+    height: 13px;
+}
+
+.vxl-imp-grid {
+    display: grid;
+    grid-template-columns: minmax(250px, 1fr) minmax(300px, 1.2fr);
+    gap: 12px;
+    align-items: stretch;
+    min-height: 360px;
+}
+
+@media (max-width: 720px) {
+    .vxl-imp-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.vxl-imp-left,
+.vxl-imp-right {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+}
+
+.vxl-imp-meta-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 5px 8px;
+    background: #121722;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    font-size: 11px;
+    color: var(--text-main);
+}
+
+.vxl-imp-meta-pill {
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    color: #bae6fd;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.vxl-imp-list-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+}
+
+.vxl-imp-list-btns {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.vxl-imp-sec-list {
+    flex: 1 1 180px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 4px;
+    background: #0e131d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.vxl-imp-empty {
+    padding: 20px 10px;
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--text-muted);
+}
+
+.vxl-imp-sec-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.vxl-imp-sec-row:hover {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.vxl-imp-sec-row.is-checked {
+    background: rgba(0, 255, 170, 0.11);
+}
+
+.vxl-imp-sec-row input[type="checkbox"] {
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+}
+
+.vxl-imp-sec-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+.vxl-imp-sec-dims,
+.vxl-imp-sec-vox {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.vxl-imp-hva-pill {
+    padding: 0 4px;
+    border-radius: 2px;
+    background: rgba(56, 189, 248, 0.18);
+    border: 1px solid rgba(56, 189, 248, 0.5);
+    color: #7dd3fc;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 700;
+}
+
+.vxl-imp-options {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px 8px;
+    background: #121722;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+}
+
+.vxl-imp-opt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+}
+
+.vxl-imp-opt-row select {
+    max-width: 210px;
+    height: 26px;
+    font-size: 11px;
+}
+
+.vxl-imp-check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-main);
+    cursor: pointer;
+    line-height: 1.35;
+}
+
+.vxl-imp-check-row[hidden] {
+    display: none !important;
+}
+
+.vxl-imp-check-row input[type="checkbox"] {
+    accent-color: var(--accent);
+    margin: 2px 0 0 0;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.vxl-imp-check-row.is-warn {
+    padding: 4px 6px;
+    border-radius: 3px;
+    background: rgba(236, 201, 75, 0.12);
+    border: 1px solid rgba(236, 201, 75, 0.42);
+    color: #f6e05e;
+}
+
+.vxl-imp-preview-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.vxl-imp-cam-group {
+    margin-left: auto;
+}
+
+.vxl-imp-stage {
+    flex: 1 1 auto;
+    height: 320px;
+    min-height: 280px;
+    resize: none;
+}
+
+.vxl-imp-stage-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    text-align: center;
+    background: rgba(11, 14, 23, 0.56);
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 600;
+    pointer-events: none;
+    z-index: 3;
+}
+
+.vxl-imp-stage-overlay[hidden] {
+    display: none !important;
+}

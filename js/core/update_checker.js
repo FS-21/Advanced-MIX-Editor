@@ -205,10 +205,75 @@ function _updFormatPublishedDate(isoString) {
     }
 }
 
-function _updApplyInlineFormat(escapedText) {
-    let out = escapedText;
-    out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+function _updTrimTrailingUrlPunctuation(rawUrl) {
+    let url = String(rawUrl || '');
+    let suffix = '';
+    while (url.length > 0) {
+        const last = url[url.length - 1];
+        if (last === '.' || last === ',' || last === ';' || last === ':' || last === '!' || last === '?') {
+            suffix = last + suffix;
+            url = url.slice(0, -1);
+            continue;
+        }
+        if (last === ')') {
+            const opens = (url.match(/\(/g) || []).length;
+            const closes = (url.match(/\)/g) || []).length;
+            if (closes > opens) {
+                suffix = last + suffix;
+                url = url.slice(0, -1);
+                continue;
+            }
+        }
+        if (last === ']') {
+            const opens = (url.match(/\[/g) || []).length;
+            const closes = (url.match(/\]/g) || []).length;
+            if (closes > opens) {
+                suffix = last + suffix;
+                url = url.slice(0, -1);
+                continue;
+            }
+        }
+        break;
+    }
+    return { url, suffix };
+}
+
+function _updRenderNotesLinkHtml(url, label) {
+    const safeHref = escapeHtml(url);
+    const safeLabel = escapeHtml(label);
+    return `<a href="${safeHref}" class="upd-notes-link" data-external-url="${safeHref}" data-tooltip="${safeHref}">${safeLabel}</a>`;
+}
+
+function _updApplyInlineFormat(rawText) {
+    const tokens = [];
+    const stash = (html) => {
+        const idx = tokens.length;
+        tokens.push(html);
+        return `\u0000UPD_TOK_${idx}\u0000`;
+    };
+
+    let work = String(rawText || '');
+
+    // Preserve inline code spans verbatim so URLs inside backticks are not linkified.
+    work = work.replace(/`([^`\n]+)`/g, (_, codeText) => stash(`<code>${escapeHtml(codeText)}</code>`));
+
+    // Convert Markdown links [label](https://...) into safe external browser links.
+    work = work.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (match, label, rawUrl) => {
+        const cleanUrl = rawUrl.trim();
+        if (!_updIsSafeHttpUrl(cleanUrl)) return match;
+        return stash(_updRenderNotesLinkHtml(cleanUrl, label));
+    });
+
+    // Convert bare https:// or http:// URLs into clickable external browser links.
+    work = work.replace(/https?:\/\/[^\s<>"']+/g, (match) => {
+        const { url, suffix } = _updTrimTrailingUrlPunctuation(match);
+        if (!_updIsSafeHttpUrl(url)) return match;
+        return `${stash(_updRenderNotesLinkHtml(url, url))}${suffix}`;
+    });
+
+    let out = escapeHtml(work);
     out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    out = out.replace(/\u0000UPD_TOK_(\d+)\u0000/g, (_, idxStr) => tokens[Number(idxStr)] || '');
     return out;
 }
 
@@ -240,7 +305,7 @@ function _updFormatReleaseNotesHtml(rawBody) {
         const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
         if (headingMatch) {
             closeList();
-            htmlParts.push(`<div class="upd-notes-heading">${_updApplyInlineFormat(escapeHtml(headingMatch[1]))}</div>`);
+            htmlParts.push(`<div class="upd-notes-heading">${_updApplyInlineFormat(headingMatch[1])}</div>`);
             continue;
         }
 
@@ -250,12 +315,12 @@ function _updFormatReleaseNotesHtml(rawBody) {
                 htmlParts.push('<ul class="upd-notes-list">');
                 inList = true;
             }
-            htmlParts.push(`<li>${_updApplyInlineFormat(escapeHtml(bulletMatch[1]))}</li>`);
+            htmlParts.push(`<li>${_updApplyInlineFormat(bulletMatch[1])}</li>`);
             continue;
         }
 
         closeList();
-        htmlParts.push(`<p class="upd-notes-p">${_updApplyInlineFormat(escapeHtml(trimmed))}</p>`);
+        htmlParts.push(`<p class="upd-notes-p">${_updApplyInlineFormat(trimmed)}</p>`);
     }
 
     closeList();
@@ -389,10 +454,27 @@ export function showUpdateAvailableDialog(release) {
     });
 
     return _dlgRunModal(dialog, 'later', (finish) => {
+        const notesBox = dialog.querySelector('.upd-notes-box');
         const skipBtn = dialog.querySelector('#dlgUpdBtnSkip');
         const laterBtn = dialog.querySelector('#dlgUpdBtnLater');
         const githubBtn = dialog.querySelector('#dlgUpdBtnGitHub');
         const downloadBtn = dialog.querySelector('#dlgUpdBtnDownload');
+
+        if (notesBox) {
+            const handleNoteLinkActivation = (e) => {
+                const linkEl = e.target && e.target.closest ? e.target.closest('a[data-external-url]') : null;
+                if (!linkEl) return;
+                e.preventDefault();
+                const url = linkEl.getAttribute('data-external-url');
+                if (url && _updIsSafeHttpUrl(url)) {
+                    openExternalUrl(url);
+                }
+            };
+            notesBox.addEventListener('click', handleNoteLinkActivation);
+            notesBox.addEventListener('auxclick', (e) => {
+                if (e.button === 1) handleNoteLinkActivation(e);
+            });
+        }
 
         if (skipBtn) {
             skipBtn.addEventListener('click', () => {

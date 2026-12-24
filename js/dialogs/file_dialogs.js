@@ -375,7 +375,7 @@ export function showConfirmDeleteDialog({ count = 0, names = [], isMix = false, 
    CONFIRM MOVE DIALOG (DISK FOLDERS / FILES)
    ========================================================================== */
 
-export function showConfirmMoveDialog({ count = 0, names = [], sourceLocation = null, destLocation = null, sourcePath = '', destPath = '' } = {}) {
+export function showConfirmMoveDialog({ count = 0, names = [], sourceLocation = null, destLocation = null, sourcePath = '', destPath = '', isArchiveInvolved = false } = {}) {
     const total = count || names.length;
     const shown = names.slice(0, 12);
     const fullSrc = String(sourcePath || (sourceLocation ? _dlgDestFullTooltip(sourceLocation) : '') || '').trim();
@@ -401,7 +401,9 @@ export function showConfirmMoveDialog({ count = 0, names = [], sourceLocation = 
         ? `<div class="dialog-preview-list">${shown.map((n) => `<div class="dialog-preview-row"><span class="new-name">${escapeHtml(n)}</span></div>`).join('')}${total > shown.length ? `<div class="dialog-preview-row"><em>${escapeHtml(t('dlg_preview_more', { count: total - shown.length }))}</em></div>` : ''}</div>`
         : '';
 
-    const warnKey = total === 1 ? 'dlg_move_disk_warn_one_html' : 'dlg_move_disk_warn_many_html';
+    const warnKey = isArchiveInvolved
+        ? (total === 1 ? 'dlg_move_archive_warn_one_html' : 'dlg_move_archive_warn_many_html')
+        : (total === 1 ? 'dlg_move_disk_warn_one_html' : 'dlg_move_disk_warn_many_html');
     const warnText = t(warnKey, { count: total });
 
     const dialog = _dlgMountDialog({

@@ -17,7 +17,7 @@ use crate::media::shp::{ShpDocument, ShpFrame};
 use crate::media::tmp::TmpDocument;
 use crate::media::video::demux::VideoDemuxer;
 use crate::media::video::VideoSessionDecoder;
-use crate::media::vxl::{VxlAoMode, VxlAoQuality, VxlDiagnostic, VxlDocument};
+use crate::media::vxl::{VxlAoMode, VxlAoQuality, VxlDiagnostic, VxlDocument, VxlSectionTransferItem};
 use crate::media::MediaTarget;
 use crate::mix::companion::DiscoveredCompanion;
 use crate::mix::Location;
@@ -254,6 +254,13 @@ pub struct ShpClipboardPayload {
     pub source_name: String,
     pub frames: Vec<ShpFrame>,
     pub shadow_frames: Option<Vec<ShpFrame>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VxlSectionClipboardPayload {
+    pub source_name: String,
+    pub source_normal_type: u8,
+    pub items: Vec<VxlSectionTransferItem>,
 }
 
 pub struct VxlSessionPart {
@@ -1407,6 +1414,8 @@ pub struct AppState {
     pub map_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
     map_job_seq: AtomicU64,
     pub active_video_staging_dirs: Mutex<HashSet<PathBuf>>,
+    pub os_clipboard_write_gen: AtomicU64,
+    pub os_clipboard_staging_dir: Mutex<Option<PathBuf>>,
     pub frontend_active_tasks_count: AtomicUsize,
     pub app_closing_confirmed: AtomicBool,
     pub media_stream_tokens: Mutex<HashMap<String, MediaTarget>>,
@@ -1416,6 +1425,7 @@ pub struct AppState {
     pub shp_seq: AtomicU64,
     pub shp_clipboard: Mutex<Option<ShpClipboardPayload>>,
     pub audio_clipboard: Mutex<Option<AudioClipboardEntry>>,
+    pub vxl_section_clipboard: Mutex<Option<VxlSectionClipboardPayload>>,
     pub vxl_sessions: Mutex<HashMap<String, VxlSessionEntry>>,
     pub vxl_seq: AtomicU64,
     pub vxl_captures: Mutex<HashMap<String, VxlCaptureEntry>>,
@@ -1482,6 +1492,8 @@ impl AppState {
             map_jobs: Mutex::new(HashMap::new()),
             map_job_seq: AtomicU64::new(1),
             active_video_staging_dirs: Mutex::new(HashSet::new()),
+            os_clipboard_write_gen: AtomicU64::new(0),
+            os_clipboard_staging_dir: Mutex::new(None),
             frontend_active_tasks_count: AtomicUsize::new(0),
             app_closing_confirmed: AtomicBool::new(false),
             media_stream_tokens: Mutex::new(HashMap::new()),
@@ -1491,6 +1503,7 @@ impl AppState {
             shp_seq: AtomicU64::new(1),
             shp_clipboard: Mutex::new(None),
             audio_clipboard: Mutex::new(None),
+            vxl_section_clipboard: Mutex::new(None),
             vxl_sessions: Mutex::new(HashMap::new()),
             vxl_seq: AtomicU64::new(1),
             vxl_captures: Mutex::new(HashMap::new()),
@@ -2204,6 +2217,39 @@ impl AppState {
             }
         }
         removed
+    }
+
+    /// Replaces the tracked OS file-clipboard staging directory and removes any superseded one.
+    pub fn replace_os_clipboard_staging_dir(&self, next: Option<PathBuf>) {
+        let prev = {
+            let mut slot = self
+                .os_clipboard_staging_dir
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *slot, next.clone())
+        };
+        if let Some(old_dir) = prev {
+            if next.as_ref() != Some(&old_dir) && old_dir.parent().is_some() && old_dir.exists() {
+                let _ = std::fs::remove_dir_all(&old_dir);
+            }
+        }
+    }
+
+    /// Removes the currently tracked OS file-clipboard staging directory from disk, if any.
+    pub fn cleanup_os_clipboard_staging_dir(&self) -> bool {
+        let prev = {
+            let mut slot = self
+                .os_clipboard_staging_dir
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            slot.take()
+        };
+        if let Some(old_dir) = prev {
+            if old_dir.parent().is_some() && old_dir.exists() {
+                return std::fs::remove_dir_all(&old_dir).is_ok();
+            }
+        }
+        false
     }
 
     /// Returns the number of currently registered Rust background jobs (video + map).
@@ -3238,6 +3284,8 @@ impl AppState {
             map_jobs: Mutex::new(HashMap::new()),
             map_job_seq: AtomicU64::new(1),
             active_video_staging_dirs: Mutex::new(HashSet::new()),
+            os_clipboard_write_gen: AtomicU64::new(0),
+            os_clipboard_staging_dir: Mutex::new(None),
             frontend_active_tasks_count: AtomicUsize::new(0),
             app_closing_confirmed: AtomicBool::new(false),
             media_stream_tokens: Mutex::new(HashMap::new()),
@@ -3247,6 +3295,7 @@ impl AppState {
             shp_seq: AtomicU64::new(1),
             shp_clipboard: Mutex::new(None),
             audio_clipboard: Mutex::new(None),
+            vxl_section_clipboard: Mutex::new(None),
             vxl_sessions: Mutex::new(HashMap::new()),
             vxl_seq: AtomicU64::new(1),
             vxl_captures: Mutex::new(HashMap::new()),
@@ -3281,6 +3330,13 @@ impl AppState {
             pending_maximize: AtomicBool::new(false),
             config_revision: AtomicU64::new(1),
         }
+    }
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        self.cleanup_all_video_staging_dirs();
+        self.cleanup_os_clipboard_staging_dir();
     }
 }
 
@@ -3678,6 +3734,30 @@ mod tests {
         assert_eq!(state.cleanup_all_video_staging_dirs(), 0);
 
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn test_os_clipboard_staging_dir_replace_and_cleanup() {
+        let base = std::env::temp_dir().join(format!("ame_clip_stage_test_{}", std::process::id()));
+        let dir_a = base.join("batch_a");
+        let dir_b = base.join("batch_b");
+        std::fs::create_dir_all(&dir_a).expect("create clip dir a");
+        std::fs::create_dir_all(&dir_b).expect("create clip dir b");
+        std::fs::write(dir_a.join("a.shp"), b"123").expect("write a");
+        std::fs::write(dir_b.join("b.shp"), b"456").expect("write b");
+
+        let state = AppState::new_for_test();
+        state.replace_os_clipboard_staging_dir(Some(dir_a.clone()));
+        assert!(dir_a.exists());
+
+        state.replace_os_clipboard_staging_dir(Some(dir_b.clone()));
+        assert!(!dir_a.exists());
+        assert!(dir_b.exists());
+
+        assert!(state.cleanup_os_clipboard_staging_dir());
+        assert!(!dir_b.exists());
+        assert!(!state.cleanup_os_clipboard_staging_dir());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

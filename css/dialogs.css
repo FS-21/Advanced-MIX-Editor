@@ -1505,6 +1505,23 @@ dialog.dialog-dark.dialog-update .dialog-footer {
     color: #9ae6b4;
 }
 
+.upd-notes-box .upd-notes-link {
+    color: var(--accent);
+    text-decoration: underline;
+    text-decoration-color: rgba(0, 255, 170, 0.45);
+    text-underline-offset: 2px;
+    cursor: pointer;
+    word-break: break-all;
+    transition: color 0.12s ease, text-decoration-color 0.12s ease;
+}
+
+.upd-notes-box .upd-notes-link:hover,
+.upd-notes-box .upd-notes-link:focus-visible {
+    color: #7dffcf;
+    text-decoration-color: #7dffcf;
+    outline: none;
+}
+
 .upd-notes-empty {
     margin: 0;
     color: var(--text-muted);

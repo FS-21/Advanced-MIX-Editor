@@ -7,7 +7,7 @@
 import { ICONS, MIX_GAMES, DEFAULT_COLUMN_ORDER } from '../core/constants.js';
 import { api } from '../core/native_bridge.js';
 import { t, getCurrentLanguage } from '../i18n/index.js';
-import { getShortcutDisplay, matchesHotkey, isHotkeyRecording } from '../core/hotkeys.js';
+import { getShortcutDisplay, matchesHotkey, matchHotkeyAction, isHotkeyRecording } from '../core/hotkeys.js';
 import {
     state,
     cloneLocation,
@@ -21,6 +21,7 @@ import {
     resolveProfileForLocation,
     getActiveTab,
     getActivePane,
+    getEffectiveClipboardSummary,
     formatBytes,
     formatDate,
     savePersistedState
@@ -55,7 +56,9 @@ import {
     verifyActiveMixChecksum,
     renameSelected,
     deleteSelected,
-    transferInternalDrag
+    transferInternalDrag,
+    extractSelectedToFolder,
+    extractArchiveToFolder
 } from './operations.js';
 import {
     isBagFileEntry,
@@ -94,6 +97,110 @@ import { buildScopeFromLocation, handleInternalDropOnSearch } from './search.js'
 const _paneElements = new Map(); // paneId -> HTMLElement
 const _paneLoadTokens = new Map(); // paneId -> incremental request counter
 const _paneHostBindings = new WeakMap(); // paneEl -> { pane, tab }
+const _paneTypeAhead = new WeakMap(); // paneEl -> { query, timer }
+const _PANE_TYPEAHEAD_TIMEOUT_MS = 900;
+
+function _paneClearTypeAhead(paneEl) {
+    if (!paneEl) return;
+    const st = _paneTypeAhead.get(paneEl);
+    if (st) {
+        if (st.timer) {
+            clearTimeout(st.timer);
+            st.timer = null;
+        }
+        st.query = '';
+    }
+    const pill = paneEl.querySelector('.pane-typeahead-pill');
+    if (pill) pill.remove();
+}
+
+function _paneShowTypeAheadPill(paneEl, query, matched) {
+    if (!paneEl) return;
+    let pill = paneEl.querySelector('.pane-typeahead-pill');
+    if (!query) {
+        if (pill) pill.remove();
+        return;
+    }
+    if (!pill) {
+        pill = document.createElement('div');
+        pill.className = 'pane-typeahead-pill';
+        pill.setAttribute('aria-live', 'polite');
+        paneEl.appendChild(pill);
+    }
+    pill.textContent = query;
+    pill.classList.toggle('is-miss', !matched);
+}
+
+function _paneHandleTypeAhead(curPane, paneEl, entries, keyChar) {
+    if (!curPane || !paneEl || !Array.isArray(entries) || entries.length === 0) return;
+    let st = _paneTypeAhead.get(paneEl);
+    if (!st) {
+        st = { query: '', timer: null };
+        _paneTypeAhead.set(paneEl, st);
+    }
+    if (st.timer) {
+        clearTimeout(st.timer);
+        st.timer = null;
+    }
+
+    const ch = String(keyChar || '').toLowerCase();
+    const len = entries.length;
+    const keys = entries.map(getPaneEntryKey);
+    let curIdx = curPane.focusedKey ? keys.indexOf(curPane.focusedKey) : -1;
+    if (curIdx < 0 && curPane.selectedKeys.size > 0) {
+        curIdx = keys.indexOf(Array.from(curPane.selectedKeys)[0]);
+    }
+
+    const findMatch = (prefix, startIdx) => {
+        if (!prefix) return -1;
+        for (let offset = 0; offset < len; offset++) {
+            const idx = (startIdx + offset) % len;
+            const name = String(entries[idx] && entries[idx].name || '').toLowerCase();
+            if (name.startsWith(prefix)) return idx;
+        }
+        return -1;
+    };
+
+    let targetIdx = -1;
+    let nextQuery = st.query + ch;
+    const allSameChar = nextQuery.length > 1 && nextQuery.split('').every((c) => c === ch);
+
+    if (st.query.length === 0) {
+        const start = curIdx >= 0 ? (curIdx + 1) % len : 0;
+        targetIdx = findMatch(ch, start);
+        st.query = ch;
+    } else {
+        const start = curIdx >= 0 ? curIdx : 0;
+        targetIdx = findMatch(nextQuery, start);
+        if (targetIdx < 0 && allSameChar) {
+            const cycleStart = curIdx >= 0 ? (curIdx + 1) % len : 0;
+            targetIdx = findMatch(ch, cycleStart);
+            st.query = ch;
+        } else {
+            st.query = nextQuery;
+        }
+    }
+
+    const matched = targetIdx >= 0;
+    _paneShowTypeAheadPill(paneEl, st.query, matched);
+
+    if (matched) {
+        const nextKey = keys[targetIdx];
+        curPane.selectedKeys.clear();
+        curPane.selectedKeys.add(nextKey);
+        curPane.focusedKey = nextKey;
+        curPane.lastClickedKey = nextKey;
+        _paneSyncRowSelectionClasses(curPane, paneEl);
+        _paneScrollKeyIntoView(paneEl, nextKey);
+        updateStatusBar();
+        updateToolbarState();
+        renderInspectorSlot(curPane);
+    }
+
+    st.timer = setTimeout(() => {
+        _paneClearTypeAhead(paneEl);
+    }, _PANE_TYPEAHEAD_TIMEOUT_MS);
+}
 
 function _paneGetGameShort(gameId) {
     const g = String(gameId || '').toLowerCase();
@@ -1715,15 +1822,11 @@ function _paneSyncRowSelectionClasses(pane, paneEl) {
    ========================================================================== */
 
 function _paneCanPasteInto(pane) {
-    const clip = state.clipboard;
-    if (!clip || !Array.isArray(clip.items) || clip.items.length === 0 || !pane || !pane.location) {
+    const eff = getEffectiveClipboardSummary();
+    if (!eff || eff.count <= 0 || !pane || !pane.location) {
         return false;
     }
-    if (
-        clip.mode === 'cut' &&
-        (isMixLocation(clip.sourceLocation) || isBagLocation(clip.sourceLocation) ||
-         isMixLocation(pane.location) || isBagLocation(pane.location))
-    ) {
+    if (isBagLocation(pane.location) && eff.bagCompatible === false) {
         return false;
     }
     return true;
@@ -1973,7 +2076,7 @@ function _paneOpenRowContextMenu(pane, x, y) {
     const items = [];
 
     if (inBag) {
-        // Inside .bag/.idx audio bank: strictly per-sound actions only (no Cut, no Show in Explorer, no MIX Properties)
+        // Inside .bag/.idx audio bank: per-sound actions only (no Show in Explorer, no MIX Properties)
         let addedTop = false;
         if (viewerMenuItems.length > 0) {
             for (let i = 0; i < viewerMenuItems.length; i++) {
@@ -1998,6 +2101,20 @@ function _paneOpenRowContextMenu(pane, x, y) {
             icon: 'copy',
             shortcut: getShortcutDisplay('copy'),
             onClick: () => copySelected(pane)
+        });
+        items.push({
+            label: t('pane_ctx_cut'),
+            icon: 'cut',
+            shortcut: getShortcutDisplay('cut'),
+            tooltip: t('pane_ctx_cut_disk_tip'),
+            onClick: () => cutSelected(pane)
+        });
+        items.push({
+            label: selected.length > 1
+                ? t('pane_ctx_extract_count', { count: selected.length })
+                : t('pane_ctx_extract_to'),
+            icon: 'download',
+            onClick: () => extractSelectedToFolder(pane)
         });
         items.push({
             label: t('pane_ctx_duplicate'),
@@ -2031,9 +2148,10 @@ function _paneOpenRowContextMenu(pane, x, y) {
     }
 
     if (inMix) {
-        // Internal MIX rows: strictly per-entry actions only (no Show in Explorer, no archive-level MIX Properties/Repair, no Cut)
+        // Internal MIX rows: per-entry actions only (no Show in Explorer, no archive-level MIX Properties/Repair)
         let addedTop = false;
         if (single && (single.isMix || singleIsBagFile)) {
+            const nestedChildLoc = _paneResolveEntryChildLocation(pane, single);
             items.push({
                 label: singleIsBagFile ? t('bag_ctx_open') : t('pane_ctx_open_mix'),
                 icon: singleIsBagFile ? 'bag' : 'mix',
@@ -2045,6 +2163,13 @@ function _paneOpenRowContextMenu(pane, x, y) {
                 icon: 'plus',
                 onClick: () => openPaneEntry(pane, single, true)
             });
+            if (nestedChildLoc) {
+                items.push({
+                    label: t('pane_ctx_extract_contents_to'),
+                    icon: 'folder',
+                    onClick: () => extractArchiveToFolder(nestedChildLoc)
+                });
+            }
             addedTop = true;
         } else if (single && singleViewer) {
             items.push({
@@ -2080,6 +2205,20 @@ function _paneOpenRowContextMenu(pane, x, y) {
             icon: 'copy',
             shortcut: getShortcutDisplay('copy'),
             onClick: () => copySelected(pane)
+        });
+        items.push({
+            label: t('pane_ctx_cut'),
+            icon: 'cut',
+            shortcut: getShortcutDisplay('cut'),
+            tooltip: t('pane_ctx_cut_disk_tip'),
+            onClick: () => cutSelected(pane)
+        });
+        items.push({
+            label: selected.length > 1
+                ? t('pane_ctx_extract_count', { count: selected.length })
+                : t('pane_ctx_extract_to'),
+            icon: 'download',
+            onClick: () => extractSelectedToFolder(pane)
         });
         items.push({
             label: t('pane_ctx_duplicate'),
@@ -2128,6 +2267,30 @@ function _paneOpenRowContextMenu(pane, x, y) {
             icon: 'plus',
             onClick: () => openPaneEntry(pane, single, true)
         });
+        if (single.isMix || singleIsBagFile) {
+            const archiveChildLoc = _paneResolveEntryChildLocation(pane, single);
+            if (archiveChildLoc) {
+                const rawName = String(single.name || '');
+                const dotIdx = rawName.lastIndexOf('.');
+                const folderStem = dotIdx > 0 ? rawName.slice(0, dotIdx) : rawName;
+                if (folderStem) {
+                    items.push({
+                        label: t('pane_ctx_extract_to_subfolder', { name: folderStem }),
+                        icon: 'folder',
+                        onClick: () => extractArchiveToFolder(archiveChildLoc, {
+                            subfolderParentDir: pane.location.path,
+                            subfolderName: folderStem,
+                            reloadDiskPane: pane
+                        })
+                    });
+                }
+                items.push({
+                    label: t('pane_ctx_extract_to'),
+                    icon: 'download',
+                    onClick: () => extractArchiveToFolder(archiveChildLoc)
+                });
+            }
+        }
         addedDiskTop = true;
     } else if (single && singleViewer) {
         items.push({
@@ -2251,16 +2414,30 @@ function _paneOpenEmptyContextMenu(pane, x, y) {
     const inBag = isBagLocation(pane.location);
     const canPaste = _paneCanPasteInto(pane);
 
+    const effClip = getEffectiveClipboardSummary();
+    const bagPasteIncompatible = !!(inBag && effClip && effClip.count > 0 && effClip.bagCompatible === false);
     const items = [
         {
             label: t('pane_ctx_paste'),
             icon: 'paste',
             shortcut: getShortcutDisplay('paste'),
             disabled: !canPaste,
+            tooltip: bagPasteIncompatible ? t('tt_paste_bag_audio_only') : undefined,
             onClick: () => pasteInto(pane)
-        },
-        { type: 'separator' }
+        }
     ];
+
+    if (inMix || inBag) {
+        const hasEntries = Array.isArray(pane.entries) && pane.entries.length > 0;
+        items.push({
+            label: t('pane_ctx_extract_all_to'),
+            icon: 'download',
+            disabled: !hasEntries,
+            onClick: () => extractArchiveToFolder(pane.location, { entries: pane.entries })
+        });
+    }
+
+    items.push({ type: 'separator' });
 
     if (inBag) {
         items.push(_paneBuildNewSubmenu(pane));
@@ -2482,9 +2659,14 @@ export function renderPane(pane, paneEl, tab) {
     // Bind host-level pane listeners once per DOM element so re-renders never stack handlers
     if (!alreadyBound) {
         paneEl.addEventListener('mousedown', () => {
+            _paneClearTypeAhead(paneEl);
             const binding = _paneHostBindings.get(paneEl);
             if (!binding) return;
             _paneActivateForTab(binding.pane, binding.tab);
+        });
+
+        paneEl.addEventListener('blur', () => {
+            _paneClearTypeAhead(paneEl);
         });
 
         paneEl.addEventListener('keydown', (e) => {
@@ -2496,7 +2678,13 @@ export function renderPane(pane, paneEl, tab) {
             const curPane = binding.pane;
             const entries = _paneGetSortedFilteredEntries(curPane);
 
+            if (e.key === 'Escape') {
+                _paneClearTypeAhead(paneEl);
+                return;
+            }
+
             if (e.key === 'Enter' && !e.altKey) {
+                _paneClearTypeAhead(paneEl);
                 const selected = getSelectedEntries(curPane);
                 if (
                     selected.length === 1 &&
@@ -2506,12 +2694,14 @@ export function renderPane(pane, paneEl, tab) {
                     openPaneEntry(curPane, selected[0], e.ctrlKey);
                 }
             } else if (!isHotkeyRecording() && matchesHotkey('nav-up', e)) {
+                _paneClearTypeAhead(paneEl);
                 if (curPane.parentLocation) {
                     e.preventDefault();
                     e.stopPropagation();
                     navigatePaneUp(curPane);
                 }
             } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+                _paneClearTypeAhead(paneEl);
                 if (entries.length === 0) return;
                 e.preventDefault();
                 const keys = entries.map(getPaneEntryKey);
@@ -2547,6 +2737,20 @@ export function renderPane(pane, paneEl, tab) {
                 updateStatusBar();
                 updateToolbarState();
                 renderInspectorSlot(curPane);
+            } else if (
+                !e.ctrlKey && !e.metaKey && !e.altKey &&
+                !isHotkeyRecording() &&
+                typeof e.key === 'string' && e.key.length === 1 &&
+                entries.length > 0 &&
+                !document.querySelector('dialog[open], .context-menu.active, .menu-item.active')
+            ) {
+                const taState = _paneTypeAhead.get(paneEl);
+                const hasPrefix = !!(taState && taState.query.length > 0);
+                if (e.key === ' ' && !hasPrefix) return;
+                if (!hasPrefix && matchHotkeyAction(e)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                _paneHandleTypeAhead(curPane, paneEl, entries, e.key);
             }
         });
     }

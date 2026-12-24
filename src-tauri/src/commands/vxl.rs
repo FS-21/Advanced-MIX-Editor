@@ -18,10 +18,12 @@ use crate::fs_ops::validate_filename;
 use crate::media::builtin_palettes::lookup_builtin_palette;
 use crate::media::gif_enc::{encode_gif89a_indexed, GifIndexedFrame};
 use crate::media::hva::{
-    collect_hva_diagnostics, delete_hva_frame, duplicate_hva_frame, export_hva_csv,
-    export_hva_json, generate_identity_hva_from_vxl, import_hva_csv, pair_hva_to_vxl,
-    resample_hva_slerp, reverse_hva_frames, summarize_hva_sections, sync_hva_sections_to_vxl,
-    transform_hva_translations, trim_hva_frames, HvaDocument, HvaSectionPair,
+    apply_hva_section_sync_plan, collect_hva_diagnostics, delete_hva_frame, duplicate_hva_frame,
+    export_hva_csv, export_hva_json, extract_vxl_section_hva_tracks,
+    generate_identity_hva_from_vxl, import_hva_csv, pair_hva_to_vxl, resample_hva_slerp,
+    reverse_hva_frames, summarize_hva_sections, sync_hva_sections_to_vxl,
+    transform_hva_translations, trim_hva_frames, HvaDocument, HvaSectionPair, HvaSectionSource,
+    HvaSectionSyncPlanEntry,
 };
 use crate::media::pal::{
     encode_jasc_pal, encode_westwood_pal, encode_westwood_pal_8bit, palette_info_to_array,
@@ -38,20 +40,25 @@ use crate::media::vpl::{
 };
 use crate::media::vxl::{
     collect_vxl_diagnostics, compute_assembly_worst_bounds, convert_normal_type,
-    export_vxl_obj_mtl, export_vxl_ply, export_vxl_report, pack_vxl_part_mesh_binary, parse_vxl,
-    repalette_vxl, set_embedded_palette, update_section_meta, write_vxl, VxlAoMode, VxlAoQuality,
-    VxlDiagnostic, VxlDocument, VxlSectionInfo,
+    delete_vxl_sections, duplicate_vxl_sections, export_vxl_obj_mtl, export_vxl_ply,
+    export_vxl_report, insert_vxl_sections, pack_vxl_part_mesh_binary, parse_vxl,
+    reorder_vxl_sections, repalette_vxl, set_embedded_palette, update_section_meta, write_vxl,
+    VxlAoMode, VxlAoQuality, VxlDiagnostic, VxlDocument, VxlSectionInfo, VxlSectionTransferItem,
 };
 use crate::media::vxl_normals::{normal_tables_payload, VxlNormalTables};
 use crate::media::{
     read_target_bytes, DecodedImage, ImageInfo, MediaSaveDest, MediaSaveResult, MediaTarget,
     PaletteApplyMode, PaletteFormat,
 };
-use crate::mix::companion::{discover_vxl_assembly, find_vxl_for_hva, DiscoveredCompanion};
+use crate::mix::companion::{
+    discover_turret_offset, discover_vxl_assembly, find_vxl_for_hva, DiscoveredCompanion,
+    TurretOffsetLookup,
+};
 use crate::mix::{ConflictPolicy, Location, TransferResult};
 use crate::state::{
     canonical_clean_path, normalize_root_key, strip_verbatim_prefix, AppState, VxlCaptureBuffer,
-    VxlCaptureFrame, VxlSession, VxlSessionPart, MAX_VXL_CAPTURE_TOTAL_BYTES,
+    VxlCaptureFrame, VxlSectionClipboardPayload, VxlSession, VxlSessionPart,
+    MAX_VXL_CAPTURE_TOTAL_BYTES,
 };
 
 const MAX_VXL_READ_BYTES: u64 = 128 * 1024 * 1024;
@@ -229,6 +236,21 @@ pub struct EditVxlOrHvaResponse {
     pub summary: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer_result: Option<TransferResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hva_synced: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hva_saved_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VxlSectionClipboardSummary {
+    pub source_name: String,
+    pub source_normal_type: u8,
+    pub section_count: usize,
+    pub total_voxels: u32,
+    pub has_hva_tracks: bool,
+    pub section_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -274,6 +296,40 @@ pub enum VxlEditOp {
     /// Renames every VXL section atomically within a single write (`1..=15` printable ASCII each).
     RenameSections {
         names: Vec<String>,
+    },
+    /// Duplicates one or more sections in place (preserving relative order).
+    DuplicateSections {
+        #[serde(rename = "sectionIndices")]
+        section_indices: Vec<usize>,
+    },
+    /// Deletes one or more sections while guaranteeing at least 1 section remains.
+    DeleteSections {
+        #[serde(rename = "sectionIndices")]
+        section_indices: Vec<usize>,
+    },
+    /// Reorders all sections according to a strict permutation of `0..sections.len()`.
+    ReorderSections {
+        order: Vec<usize>,
+    },
+    /// Pastes sections stored in the in-memory VXL section clipboard.
+    PasteSections {
+        #[serde(rename = "insertAt", default)]
+        insert_at: Option<usize>,
+        #[serde(rename = "convertNormals", default = "default_true")]
+        convert_normals: bool,
+    },
+    /// Imports selected sections directly from another VXL file (and optional companion HVA).
+    ImportSections {
+        #[serde(rename = "sourceTarget")]
+        source_target: MediaTarget,
+        #[serde(rename = "sourceHvaTarget", default)]
+        source_hva_target: Option<MediaTarget>,
+        #[serde(rename = "sectionIndices")]
+        section_indices: Vec<usize>,
+        #[serde(rename = "insertAt", default)]
+        insert_at: Option<usize>,
+        #[serde(rename = "convertNormals", default = "default_true")]
+        convert_normals: bool,
     },
     GenerateIdentityHva {},
 }
@@ -2358,6 +2414,200 @@ pub async fn export_hva_data(
     .map_err(|e| AmeError::Io(format!("Task join error: {}", e)))?
 }
 
+fn vxl_clipboard_summary(clip: &VxlSectionClipboardPayload) -> VxlSectionClipboardSummary {
+    let total_voxels = clip
+        .items
+        .iter()
+        .fold(0u32, |acc, it| acc.saturating_add(it.section.voxels.len() as u32));
+    let has_hva_tracks = clip.items.iter().any(|it| it.hva_frames.is_some());
+    let section_names = clip.items.iter().map(|it| it.section.name.clone()).collect();
+    VxlSectionClipboardSummary {
+        source_name: clip.source_name.clone(),
+        source_normal_type: clip.source_normal_type,
+        section_count: clip.items.len(),
+        total_voxels,
+        has_hva_tracks,
+        section_names,
+    }
+}
+
+fn target_to_writable_dest(target: &MediaTarget) -> Option<(Location, String)> {
+    match target {
+        MediaTarget::Disk { path } => {
+            let p = Path::new(path);
+            let parent = p.parent()?;
+            let name = p.file_name()?.to_str()?.to_string();
+            Some((
+                Location::Dir {
+                    path: parent.to_string_lossy().into_owned(),
+                },
+                name,
+            ))
+        }
+        MediaTarget::MixEntry {
+            root_path,
+            nested_chain,
+            entry_name,
+            ..
+        } => Some((
+            Location::Mix {
+                root_path: root_path.clone(),
+                nested_chain: nested_chain.clone(),
+            },
+            entry_name.clone(),
+        )),
+        MediaTarget::BuiltinPalette { .. } | MediaTarget::BagEntry { .. } => None,
+    }
+}
+
+fn locations_same_dest(a: &Location, b: &Location) -> bool {
+    match (a, b) {
+        (Location::Dir { path: pa }, Location::Dir { path: pb }) => {
+            normalize_root_key(&canonical_clean_path(Path::new(pa)).to_string_lossy())
+                == normalize_root_key(&canonical_clean_path(Path::new(pb)).to_string_lossy())
+        }
+        (
+            Location::Mix {
+                root_path: ra,
+                nested_chain: ca,
+            },
+            Location::Mix {
+                root_path: rb,
+                nested_chain: cb,
+            },
+        ) => {
+            ca.len() == cb.len()
+                && ca.iter().zip(cb.iter()).all(|(x, y)| x.id == y.id)
+                && normalize_root_key(&canonical_clean_path(Path::new(ra)).to_string_lossy())
+                    == normalize_root_key(&canonical_clean_path(Path::new(rb)).to_string_lossy())
+        }
+        _ => false,
+    }
+}
+
+#[tauri::command]
+pub async fn vxl_clipboard_copy(
+    app: AppHandle,
+    session_id: String,
+    part_index: Option<usize>,
+    section_indices: Vec<usize>,
+    source_name: Option<String>,
+) -> AmeResult<VxlSectionClipboardSummary> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let sess_arc = state.get_vxl_session(&session_id).ok_or_else(|| {
+            AmeError::NotFound(format!("VXL session '{}' not found or expired.", session_id))
+        })?;
+
+        let payload = {
+            let sess = sess_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let p_idx = part_index.unwrap_or(0);
+            let part = sess.parts.get(p_idx).ok_or_else(|| {
+                AmeError::InvalidName(format!(
+                    "VXL part index {} out of range (0..{}).",
+                    p_idx,
+                    sess.parts.len()
+                ))
+            })?;
+
+            let total = part.doc.sections.len();
+            let mut seen = HashSet::new();
+            let idxs: Vec<usize> = section_indices
+                .iter()
+                .copied()
+                .filter(|&i| i < total && seen.insert(i))
+                .collect();
+            if idxs.is_empty() {
+                return Err(AmeError::InvalidName(
+                    "Select at least one valid VXL section to copy.".to_string(),
+                ));
+            }
+
+            let hva_tracks = part.hva.as_ref().map(|h| {
+                let names = part.doc.section_names();
+                extract_vxl_section_hva_tracks(&names, h)
+            });
+
+            let items: Vec<VxlSectionTransferItem> = idxs
+                .into_iter()
+                .map(|si| VxlSectionTransferItem {
+                    section: part.doc.sections[si].clone(),
+                    hva_frames: hva_tracks
+                        .as_ref()
+                        .and_then(|tracks| tracks.get(si).cloned().flatten()),
+                })
+                .collect();
+
+            VxlSectionClipboardPayload {
+                source_name: source_name
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| part.name.clone()),
+                source_normal_type: part.doc.primary_normal_type(),
+                items,
+            }
+        };
+
+        let summary = vxl_clipboard_summary(&payload);
+        let mut guard = state
+            .vxl_section_clipboard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(payload);
+        Ok(summary)
+    })
+    .await
+    .map_err(|e| AmeError::Io(format!("Task join error: {}", e)))?
+}
+
+#[tauri::command]
+pub fn vxl_clipboard_info(app: AppHandle) -> AmeResult<Option<VxlSectionClipboardSummary>> {
+    let state = app.state::<AppState>();
+    let guard = state
+        .vxl_section_clipboard
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    Ok(guard.as_ref().map(vxl_clipboard_summary))
+}
+
+#[tauri::command]
+pub fn vxl_clipboard_clear(app: AppHandle) -> AmeResult<()> {
+    let state = app.state::<AppState>();
+    let mut guard = state
+        .vxl_section_clipboard
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn lookup_vxl_turret_offset(
+    target: MediaTarget,
+    location: Location,
+    partner_location: Option<Location>,
+    profile_dir: Option<String>,
+    is_ts_hint: Option<bool>,
+) -> AmeResult<Option<TurretOffsetLookup>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        reject_builtin_palette_vxl(&target)?;
+        let extra_profiles = collect_extra_profiles();
+        let prof_path = profile_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(Path::new);
+        Ok(discover_turret_offset(
+            &target,
+            &location,
+            partner_location.as_ref(),
+            prof_path,
+            &extra_profiles,
+            is_ts_hint.unwrap_or(false),
+        ))
+    })
+    .await
+    .map_err(|e| AmeError::Io(format!("Task join error: {}", e)))?
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn edit_vxl_file(
@@ -2369,21 +2619,28 @@ pub async fn edit_vxl_file(
     conflict_policy: Option<String>,
     expected_dest_generation: Option<u64>,
     source_pane_id: Option<String>,
+    hva_sync_target: Option<MediaTarget>,
 ) -> AmeResult<EditVxlOrHvaResponse> {
     tauri::async_runtime::spawn_blocking(move || {
         reject_builtin_palette_vxl(&target)?;
         let state = app.state::<AppState>();
         let raw = read_target_bytes(&target, MAX_VXL_READ_BYTES)?;
         let mut doc = parse_vxl(&raw)?;
+        let old_vxl_names = doc.section_names();
         let policy = parse_conflict_policy_str(conflict_policy.as_deref());
 
-        let (out_bytes, summary, reason) = match op {
+        let (out_bytes, summary, reason, hva_plan): (
+            Vec<u8>,
+            String,
+            &'static str,
+            Option<Vec<HvaSectionSyncPlanEntry>>,
+        ) = match op {
             VxlEditOp::ConvertNormals {
                 target_type,
                 bake_from_geometry,
             } => {
                 let msg = convert_normal_type(&mut doc, target_type, bake_from_geometry)?;
-                (write_vxl(&doc)?, msg, "vxlEdited")
+                (write_vxl(&doc)?, msg, "vxlEdited", None)
             }
             VxlEditOp::Repalette {
                 source_palette_rgb8,
@@ -2402,12 +2659,12 @@ pub async fn edit_vxl_file(
                     preserve_zero,
                     protect_remap_band,
                 );
-                (write_vxl(&doc)?, msg, "vxlEdited")
+                (write_vxl(&doc)?, msg, "vxlEdited", None)
             }
             VxlEditOp::SetEmbeddedPalette { palette_rgb8 } => {
                 let pal_arr = palette_rgb8.as_deref().map(vec_to_palette);
                 let msg = set_embedded_palette(&mut doc, pal_arr.as_ref());
-                (write_vxl(&doc)?, msg, "vxlEdited")
+                (write_vxl(&doc)?, msg, "vxlEdited", None)
             }
             VxlEditOp::UpdateSectionMeta {
                 section_index,
@@ -2426,7 +2683,7 @@ pub async fn edit_vxl_file(
                     max_bounds,
                     transform,
                 )?;
-                (write_vxl(&doc)?, msg, "vxlEdited")
+                (write_vxl(&doc)?, msg, "vxlEdited", None)
             }
             VxlEditOp::BatchUpdateSectionMeta { updates } => {
                 if updates.is_empty() {
@@ -2447,11 +2704,101 @@ pub async fn edit_vxl_file(
                     )?;
                 }
                 let msg = format!("Updated metadata for {count} section(s).");
-                (write_vxl(&doc)?, msg, "vxlEdited")
+                (write_vxl(&doc)?, msg, "vxlEdited", None)
             }
             VxlEditOp::RenameSections { names } => {
                 let msg = rename_vxl_sections(&mut doc, names)?;
-                (write_vxl(&doc)?, msg, "vxlEdited")
+                let plan: Vec<HvaSectionSyncPlanEntry> = doc
+                    .sections
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, s)| HvaSectionSyncPlanEntry {
+                        new_name: s.name.clone(),
+                        source: HvaSectionSource::ExistingVxlSection(idx),
+                    })
+                    .collect();
+                (write_vxl(&doc)?, msg, "vxlEdited", Some(plan))
+            }
+            VxlEditOp::DuplicateSections { section_indices } => {
+                let (msg, plan) = duplicate_vxl_sections(&mut doc, &section_indices)?;
+                (write_vxl(&doc)?, msg, "vxlEdited", Some(plan))
+            }
+            VxlEditOp::DeleteSections { section_indices } => {
+                let (msg, plan) = delete_vxl_sections(&mut doc, &section_indices)?;
+                (write_vxl(&doc)?, msg, "vxlEdited", Some(plan))
+            }
+            VxlEditOp::ReorderSections { order } => {
+                let (msg, plan) = reorder_vxl_sections(&mut doc, &order)?;
+                (write_vxl(&doc)?, msg, "vxlEdited", Some(plan))
+            }
+            VxlEditOp::PasteSections {
+                insert_at,
+                convert_normals,
+            } => {
+                let items = {
+                    let guard = state
+                        .vxl_section_clipboard
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard
+                        .as_ref()
+                        .map(|c| c.items.clone())
+                        .ok_or_else(|| {
+                            AmeError::InvalidName("VXL section clipboard is empty.".to_string())
+                        })?
+                };
+                let (msg, plan) =
+                    insert_vxl_sections(&mut doc, items, insert_at, convert_normals)?;
+                (write_vxl(&doc)?, msg, "vxlEdited", Some(plan))
+            }
+            VxlEditOp::ImportSections {
+                source_target,
+                source_hva_target,
+                section_indices,
+                insert_at,
+                convert_normals,
+            } => {
+                reject_builtin_palette_vxl(&source_target)?;
+                let src_raw = read_target_bytes(&source_target, MAX_VXL_READ_BYTES)?;
+                let src_doc = parse_vxl(&src_raw)?;
+                let src_hva_tracks = if let Some(ref ht) = source_hva_target {
+                    reject_builtin_palette_vxl(ht)?;
+                    match read_target_bytes(ht, MAX_HVA_READ_BYTES)
+                        .and_then(|hb| parse_hva_bytes(&hb))
+                    {
+                        Ok(h) => Some(extract_vxl_section_hva_tracks(&src_doc.section_names(), &h)),
+                        Err(_) => None,
+                    }
+                } else {
+                    None
+                };
+
+                let src_total = src_doc.sections.len();
+                let mut seen = HashSet::new();
+                let idxs: Vec<usize> = section_indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| i < src_total && seen.insert(i))
+                    .collect();
+                if idxs.is_empty() {
+                    return Err(AmeError::DecodeError(
+                        "Select at least one valid section from the source VXL to import."
+                            .to_string(),
+                    ));
+                }
+
+                let items: Vec<VxlSectionTransferItem> = idxs
+                    .into_iter()
+                    .map(|si| VxlSectionTransferItem {
+                        section: src_doc.sections[si].clone(),
+                        hva_frames: src_hva_tracks
+                            .as_ref()
+                            .and_then(|tracks| tracks.get(si).cloned().flatten()),
+                    })
+                    .collect();
+                let (msg, plan) =
+                    insert_vxl_sections(&mut doc, items, insert_at, convert_normals)?;
+                (write_vxl(&doc)?, msg, "vxlEdited", Some(plan))
             }
             VxlEditOp::GenerateIdentityHva {} => {
                 let names = doc.section_names();
@@ -2462,9 +2809,96 @@ pub async fn edit_vxl_file(
                     "Generated identity HVA with {} section(s), 1 frame.",
                     names.len()
                 );
-                (encoded, msg, "hvaGenerated")
+                (encoded, msg, "hvaGenerated", None)
             }
         };
+
+        let synced_hva_payload: Option<(Location, String, Vec<u8>)> =
+            if let (Some(ref h_target), Some(ref plan)) = (&hva_sync_target, &hva_plan) {
+                reject_builtin_palette_vxl(h_target)?;
+                let (hva_loc, hva_name) = target_to_writable_dest(h_target).ok_or_else(|| {
+                    AmeError::UnsupportedFormat(
+                        "Companion HVA destination is not writable.".to_string(),
+                    )
+                })?;
+                let h_raw = read_target_bytes(h_target, MAX_HVA_READ_BYTES)?;
+                let h_doc = parse_hva_bytes(&h_raw)?;
+                let synced_hva = apply_hva_section_sync_plan(&h_doc, &old_vxl_names, plan)?;
+                let h_bytes = crate::media::hva::write_hva(&synced_hva)?;
+                Some((hva_loc, hva_name, h_bytes))
+            } else {
+                None
+            };
+
+        if let Some((hva_loc, hva_name, hva_bytes)) = synced_hva_payload {
+            if locations_same_dest(&hva_loc, &dest_location) && policy == ConflictPolicy::Overwrite
+            {
+                let (created, tr) = save_batch_outputs(
+                    &state,
+                    vec![(file_name.clone(), out_bytes), (hva_name.clone(), hva_bytes)],
+                    &dest_location,
+                    ConflictPolicy::Overwrite,
+                    expected_dest_generation,
+                    source_pane_id.as_deref(),
+                    reason,
+                    VXL_SAVE_OPTS,
+                )?;
+                let is_locked = tr
+                    .as_ref()
+                    .map_or(false, |t| t.status == "swapLocked");
+                let saved_vxl = created.first().cloned().unwrap_or(file_name);
+                return Ok(EditVxlOrHvaResponse {
+                    saved_name: saved_vxl,
+                    summary,
+                    transfer_result: tr,
+                    hva_synced: if is_locked { None } else { Some(true) },
+                    hva_saved_name: if is_locked { None } else { Some(hva_name) },
+                });
+            }
+
+            let res = save_single_output(
+                &state,
+                &out_bytes,
+                dest_location,
+                file_name,
+                policy,
+                expected_dest_generation,
+                source_pane_id.as_deref(),
+                reason,
+                VXL_SAVE_OPTS,
+            )?;
+            let is_locked = res
+                .transfer_result
+                .as_ref()
+                .map_or(false, |t| t.status == "swapLocked");
+            if is_locked {
+                return Ok(EditVxlOrHvaResponse {
+                    saved_name: res.saved_name,
+                    summary,
+                    transfer_result: res.transfer_result,
+                    hva_synced: None,
+                    hva_saved_name: None,
+                });
+            }
+            let h_res = save_single_output(
+                &state,
+                &hva_bytes,
+                hva_loc,
+                hva_name,
+                ConflictPolicy::Overwrite,
+                None,
+                source_pane_id.as_deref(),
+                "hvaEdited",
+                VXL_SAVE_OPTS,
+            )?;
+            return Ok(EditVxlOrHvaResponse {
+                saved_name: res.saved_name,
+                summary,
+                transfer_result: res.transfer_result,
+                hva_synced: Some(true),
+                hva_saved_name: Some(h_res.saved_name),
+            });
+        }
 
         let res = save_single_output(
             &state,
@@ -2481,6 +2915,8 @@ pub async fn edit_vxl_file(
             saved_name: res.saved_name,
             summary,
             transfer_result: res.transfer_result,
+            hva_synced: None,
+            hva_saved_name: None,
         })
     })
     .await
@@ -2676,6 +3112,8 @@ pub async fn edit_hva_file(
             saved_name: res.saved_name,
             summary,
             transfer_result: res.transfer_result,
+            hva_synced: None,
+            hva_saved_name: None,
         })
     })
     .await

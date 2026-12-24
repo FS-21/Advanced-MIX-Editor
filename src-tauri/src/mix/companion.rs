@@ -93,6 +93,7 @@ enum CompanionExt {
     Vxl,
     Hva,
     Vpl,
+    ArtIni,
 }
 
 impl CompanionExt {
@@ -105,6 +106,12 @@ impl CompanionExt {
             Some(CompanionExt::Hva)
         } else if ext.eq_ignore_ascii_case("vpl") {
             Some(CompanionExt::Vpl)
+        } else if ext.eq_ignore_ascii_case("ini")
+            && (name.eq_ignore_ascii_case("art.ini")
+                || name.eq_ignore_ascii_case("artfs.ini")
+                || name.eq_ignore_ascii_case("artmd.ini"))
+        {
+            Some(CompanionExt::ArtIni)
         } else {
             None
         }
@@ -792,7 +799,7 @@ impl ScopeCollector {
                 match ext {
                     CompanionExt::Hva => ordered_hvas.push((name.to_string(), path_str)),
                     CompanionExt::Vpl => ordered_vpls.push((name.to_string(), path_str)),
-                    CompanionExt::Vxl => {}
+                    CompanionExt::Vxl | CompanionExt::ArtIni => {}
                 }
             }
         }
@@ -984,6 +991,60 @@ impl ScopeCollector {
         None
     }
 
+    fn collect_exact_across_scopes(
+        &self,
+        candidates_lower: &[&str],
+        ext: CompanionExt,
+        cap: usize,
+    ) -> Vec<DiscoveredCompanion> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+
+        for scope in &self.scopes {
+            if out.len() >= cap {
+                break;
+            }
+            for &candidate_lower in candidates_lower {
+                if out.len() >= cap {
+                    break;
+                }
+                let found = match scope {
+                    SearchScope::Dir(d) => {
+                        d.files
+                            .get(candidate_lower)
+                            .map(|(orig_name, full_path)| DiscoveredCompanion {
+                                name: orig_name.clone(),
+                                origin_label: d.origin_label.clone(),
+                                target: MediaTarget::Disk {
+                                    path: full_path.clone(),
+                                },
+                            })
+                    }
+                    SearchScope::Mix(m) => {
+                        m.window
+                            .lookup(candidate_lower, ext)
+                            .map(|(entry_id, resolved_name)| DiscoveredCompanion {
+                                name: resolved_name.clone(),
+                                origin_label: m.origin_label.clone(),
+                                target: MediaTarget::MixEntry {
+                                    root_path: m.root_path.clone(),
+                                    nested_chain: m.window.nested_chain.clone(),
+                                    entry_id,
+                                    entry_name: resolved_name,
+                                },
+                            })
+                    }
+                };
+                if let Some(comp) = found {
+                    if seen.insert(target_dedup_key(&comp.target)) {
+                        out.push(comp);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn collect_available(&self, ext: CompanionExt, cap: usize) -> Vec<DiscoveredCompanion> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
@@ -997,7 +1058,7 @@ impl ScopeCollector {
                     let list = match ext {
                         CompanionExt::Hva => &d.ordered_hvas,
                         CompanionExt::Vpl => &d.ordered_vpls,
-                        CompanionExt::Vxl => continue,
+                        CompanionExt::Vxl | CompanionExt::ArtIni => continue,
                     };
                     for (name, full_path) in list {
                         if out.len() >= cap {
@@ -1072,6 +1133,174 @@ fn find_paired_hva(collector: &ScopeCollector, vxl_name: &str) -> Option<Discove
     }
     let hva_name = format!("{stem}.hva");
     collector.find_exact(&hva_name, CompanionExt::Hva)
+}
+
+/// Result of locating `TurretOffset` for a voxel/HVA unit in `art.ini`, `artfs.ini`, or `artmd.ini`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurretOffsetLookup {
+    pub offset_leptons: i32,
+    pub source_name: String,
+    pub origin_label: String,
+    pub section_name: String,
+    pub raw_value: String,
+}
+
+const MAX_ART_INI_READ_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ART_INI_CANDIDATES: usize = 24;
+
+/// Parses `TurretOffset` (in leptons) for `base_stem` from raw `art*.ini` bytes.
+///
+/// Prefers an exact case-insensitive `[<base_stem>]` section match (including Ares/Phobos
+/// `[SECTION]:[PARENT]` inheritance syntax) and falls back to any section declaring
+/// `Image=<base_stem>` alongside `TurretOffset=...`. Supports both single-integer vanilla values
+/// (`TurretOffset=40`) and comma-separated Phobos triples (`TurretOffset=40,0,0`).
+pub fn parse_turret_offset_from_ini_bytes(
+    bytes: &[u8],
+    base_stem: &str,
+) -> Option<(i32, String, String)> {
+    let stem = base_stem.trim();
+    if stem.is_empty() {
+        return None;
+    }
+
+    let text = String::from_utf8_lossy(bytes);
+    let mut cur_section: Option<String> = None;
+    let mut cur_is_direct = false;
+    let mut cur_image_matches = false;
+    let mut cur_offset: Option<(i32, String)> = None;
+
+    let mut direct_match: Option<(i32, String, String)> = None;
+    let mut image_match: Option<(i32, String, String)> = None;
+
+    let flush_section = |sec_name: &Option<String>,
+                         is_direct: bool,
+                         img_match: bool,
+                         offset: &Option<(i32, String)>,
+                         out_direct: &mut Option<(i32, String, String)>,
+                         out_image: &mut Option<(i32, String, String)>| {
+        if let (Some(name), Some((val, raw))) = (sec_name, offset) {
+            if is_direct {
+                *out_direct = Some((*val, name.clone(), raw.clone()));
+            } else if img_match {
+                *out_image = Some((*val, name.clone(), raw.clone()));
+            }
+        }
+    };
+
+    for raw_line in text.lines() {
+        let no_comment = match raw_line.find(';') {
+            Some(pos) => &raw_line[..pos],
+            None => raw_line,
+        };
+        let line = no_comment.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('[') {
+            flush_section(
+                &cur_section,
+                cur_is_direct,
+                cur_image_matches,
+                &cur_offset,
+                &mut direct_match,
+                &mut image_match,
+            );
+            if let Some(close) = rest.find(']') {
+                let sec_name = rest[..close].trim();
+                if !sec_name.is_empty() {
+                    cur_is_direct = sec_name.eq_ignore_ascii_case(stem);
+                    cur_section = Some(sec_name.to_string());
+                } else {
+                    cur_is_direct = false;
+                    cur_section = None;
+                }
+            } else {
+                cur_is_direct = false;
+                cur_section = None;
+            }
+            cur_image_matches = false;
+            cur_offset = None;
+            continue;
+        }
+
+        if cur_section.is_none() {
+            continue;
+        }
+        let Some((k_raw, v_raw)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k_raw.trim();
+        let val = v_raw.trim();
+        if key.eq_ignore_ascii_case("TurretOffset") {
+            let first = val.split(',').next().unwrap_or("").trim();
+            if let Ok(parsed) = first.parse::<i32>() {
+                cur_offset = Some((parsed, val.to_string()));
+            }
+        } else if key.eq_ignore_ascii_case("Image") && val.eq_ignore_ascii_case(stem) {
+            cur_image_matches = true;
+        }
+    }
+
+    flush_section(
+        &cur_section,
+        cur_is_direct,
+        cur_image_matches,
+        &cur_offset,
+        &mut direct_match,
+        &mut image_match,
+    );
+
+    direct_match.or(image_match)
+}
+
+/// Searches loose files and MIX archives across the active context for `artmd.ini`, `artfs.ini`,
+/// or `art.ini` entries defining `TurretOffset` for the unit matching `target`.
+pub fn discover_turret_offset(
+    target: &MediaTarget,
+    location: &Location,
+    partner: Option<&Location>,
+    profile_dir: Option<&Path>,
+    extra_profiles: &[(String, PathBuf)],
+    is_ts_hint: bool,
+) -> Option<TurretOffsetLookup> {
+    let primary_name = target.display_name();
+    let (base_stem, _) = classify_vxl_stem(&primary_name);
+    if base_stem.is_empty() {
+        return None;
+    }
+
+    let collector =
+        ScopeCollector::build_standard(target, location, partner, profile_dir, extra_profiles);
+    let ini_order: [&str; 3] = if is_ts_hint {
+        ["artfs.ini", "art.ini", "artmd.ini"]
+    } else {
+        ["artmd.ini", "art.ini", "artfs.ini"]
+    };
+    let candidates = collector.collect_exact_across_scopes(
+        &ini_order,
+        CompanionExt::ArtIni,
+        MAX_ART_INI_CANDIDATES,
+    );
+
+    for comp in candidates {
+        let Ok(bytes) = crate::media::read_target_bytes(&comp.target, MAX_ART_INI_READ_BYTES) else {
+            continue;
+        };
+        if let Some((offset_leptons, section_name, raw_value)) =
+            parse_turret_offset_from_ini_bytes(&bytes, &base_stem)
+        {
+            return Some(TurretOffsetLookup {
+                offset_leptons,
+                source_name: comp.name,
+                origin_label: comp.origin_label,
+                section_name,
+                raw_value,
+            });
+        }
+    }
+
+    None
 }
 
 /// Discovers the full contextual assembly for opening a `.vxl` target:
@@ -1743,5 +1972,49 @@ mod tests {
         write_bytes(&main_tmp.path().join("custom.mix"), &updated_mix);
         let disc2 = discover_vxl_assembly(&target, &loc, None, None, &[], false);
         assert!(disc2.parts.iter().any(|p| p.name == "zxmechtur2.vxl"));
+    }
+
+    #[test]
+    fn discover_turret_offset_from_loose_and_mix_art_ini() {
+        clear_companion_discovery_cache();
+        let tmp = TempDirGuard::new("art_turret_offset");
+
+        let art_mix = build_ts_mix_bytes(
+            &[(
+                "artmd.ini",
+                b"[HTNK]\r\nVoxel=yes\r\nTurretOffset=-36 ; rear turret\r\n[FV]\r\nTurretOffset=40,0,0\r\n[CUSTOM]:[HTNK]\r\nImage=SREF\r\nTurretOffset=24\r\n",
+            )],
+            true,
+        );
+        write_bytes(&tmp.path().join("localmd.mix"), &art_mix);
+        write_bytes(&tmp.path().join("htnktur.vxl"), b"Voxel Animation\0");
+        write_bytes(&tmp.path().join("sref.hva"), b"hva_bytes");
+
+        let loc = Location::Dir {
+            path: tmp.path().to_string_lossy().into_owned(),
+        };
+        let htnk_tur = MediaTarget::Disk {
+            path: tmp.path().join("htnktur.vxl").to_string_lossy().into_owned(),
+        };
+        let found = discover_turret_offset(&htnk_tur, &loc, None, None, &[], false)
+            .expect("expected TurretOffset from localmd.mix/artmd.ini");
+        assert_eq!(found.offset_leptons, -36);
+        assert_eq!(found.section_name, "HTNK");
+        assert_eq!(found.source_name, "artmd.ini");
+
+        // Fallback match via Image=SREF from HVA target
+        let sref_hva = MediaTarget::Disk {
+            path: tmp.path().join("sref.hva").to_string_lossy().into_owned(),
+        };
+        let found_img = discover_turret_offset(&sref_hva, &loc, None, None, &[], false)
+            .expect("expected Image= fallback match");
+        assert_eq!(found_img.offset_leptons, 24);
+        assert_eq!(found_img.section_name, "CUSTOM");
+
+        // Loose artmd.ini in the same folder overrides localmd.mix
+        write_bytes(&tmp.path().join("artmd.ini"), b"[HTNK]\nTurretOffset=64\n");
+        let overridden = discover_turret_offset(&htnk_tur, &loc, None, None, &[], false)
+            .expect("expected loose artmd.ini override");
+        assert_eq!(overridden.offset_leptons, 64);
     }
 }

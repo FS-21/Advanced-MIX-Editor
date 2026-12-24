@@ -18,6 +18,7 @@ import {
 } from '../core/state.js';
 import { escapeHtml, refreshTooltips, showNotification } from '../core/ui.js';
 import { t } from '../i18n/index.js';
+import { getActionTooltip, getPalettePillTooltip } from '../core/hotkeys.js';
 
 export const _DLG_ILLEGAL_CHARS_RE = /[<>:"/\\|?*\x00-\x1F]/;
 export const _DLG_RESERVED_NAMES_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
@@ -636,10 +637,10 @@ export function _dlgRenderPalettePickerHtml({
     const pStyleAttr = pillStyle ? ` style="${escapeHtml(pillStyle)}"` : '';
     const bStyleAttr = barStyle ? ` style="${escapeHtml(barStyle)}"` : '';
     const prevHtml = showCycle
-        ? `<button type="button" class="${btnClass}" data-dlg-pal-prev data-tooltip="${escapeHtml(t('mv_btn_pal_prev_tip'))}">◀</button>`
+        ? `<button type="button" class="${btnClass}" data-dlg-pal-prev data-hk-tip-action="palette-prev" data-hk-tip-key="mv_btn_pal_prev_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_prev_tip', 'palette-prev'))}">◀</button>`
         : '';
     const nextHtml = showCycle
-        ? `<button type="button" class="${btnClass}" data-dlg-pal-next data-tooltip="${escapeHtml(t('mv_btn_pal_next_tip'))}">▶</button>`
+        ? `<button type="button" class="${btnClass}" data-dlg-pal-next data-hk-tip-action="palette-next" data-hk-tip-key="mv_btn_pal_next_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_next_tip', 'palette-next'))}">▶</button>`
         : '';
     const browseHtml = showBrowse
         ? (browseWithLabel
@@ -718,7 +719,7 @@ export function _dlgBindPalettePicker({
 
     let selectedPal = initialPalette || null;
     const fallbackLabel = emptyLabel || (allowGrayscale ? t('shp_pal_grayscale') : t('dlg_conv_img_pal_active'));
-    const fallbackTip = defaultTooltip || t('tt_shp_palette');
+    const useCustomFallbackTip = !!(defaultTooltip && defaultTooltip !== t('tt_shp_palette'));
 
     const readList = () => {
         const raw = typeof getPalettes === 'function' ? getPalettes() : [];
@@ -747,9 +748,19 @@ export function _dlgBindPalettePicker({
             stripEl.innerHTML = _dlgBuildStripSpansHtml(cols, 16);
         }
         if (btnEl) {
+            const palPath = shown ? (shown.fullPathTooltip || name) : '';
+            const showCycleTips = Boolean(prevBtn || nextBtn);
+            btnEl.setAttribute('data-hk-pal-pill', '');
+            btnEl.setAttribute('data-hk-pal-fallback', 'tt_shp_palette');
+            btnEl.setAttribute('data-hk-pal-cycle', showCycleTips ? '1' : '0');
+            btnEl.setAttribute('data-hk-pal-path', palPath);
             btnEl.setAttribute(
                 'data-tooltip',
-                shown ? t('mv_pill_active_tip', { path: shown.fullPathTooltip || name }) : fallbackTip
+                shown
+                    ? getPalettePillTooltip({ path: palPath, defaultTipKey: 'tt_shp_palette', showCycle: showCycleTips })
+                    : (useCustomFallbackTip
+                        ? defaultTooltip
+                        : getPalettePillTooltip({ defaultTipKey: 'tt_shp_palette', showCycle: showCycleTips }))
             );
         }
     };

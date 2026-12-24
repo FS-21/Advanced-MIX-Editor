@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Advanced-MIX-Editor",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "identifier": "com.fs-21.advancedmixeditor",
   "build": {
     "beforeBuildCommand": "",
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Advanced MIX Editor v1.0.2",
+        "title": "Advanced MIX Editor v1.1.0",
         "width": 1180,
         "height": 740,
         "minWidth": 860,

@@ -42,7 +42,7 @@ import {
     isClosingForTabTransfer,
     syncWindowSummary
 } from './core/window_manager.js';
-import { transferDroppedPaths, dirnameOfPath, basenameOfPath, handleSwapLockedResult } from './explorer/operations.js';
+import { transferDroppedPaths, dirnameOfPath, basenameOfPath, handleSwapLockedResult, refreshOsClipboardProbe } from './explorer/operations.js';
 import { registerMediaViewers } from './viewers/media_viewer.js';
 import { registerAudioViewers, hasUnsavedAudioChanges } from './viewers/audio_viewer.js';
 import { registerTextHexViewers, hasUnsavedTextChanges } from './viewers/text_hex_viewer.js';
@@ -76,6 +76,8 @@ import {
 import {
     initTabs,
     openNewExplorerTab,
+    findTabForLocation,
+    switchTab,
     closeTab,
     serializeTabSnapshot,
     serializeAllTabsSnapshot,
@@ -310,19 +312,30 @@ async function _mainValidateLocation(loc) {
 }
 
 async function _mainRestoreSavedSession() {
+    const restoreMode = (state.prefs && state.prefs.sessionRestoreMode) || 'pinned';
+    if (restoreMode === 'clean') return 0;
+
     const sess = state.session;
-    const savedTabs = (sess && Array.isArray(sess.tabs)) ? sess.tabs.slice(0, 30) : [];
-    if (savedTabs.length === 0) return 0;
+    const rawSavedTabs = (sess && Array.isArray(sess.tabs)) ? sess.tabs.slice(0, 30) : [];
+    if (rawSavedTabs.length === 0) return 0;
+
+    const candidates = [];
+    for (let i = 0; i < rawSavedTabs.length; i++) {
+        const st = rawSavedTabs[i];
+        if (!st || !st.leftLocation) continue;
+        if (restoreMode === 'pinned' && !st.pinned) continue;
+        candidates.push({ origIdx: i, st });
+    }
+    if (candidates.length === 0) return 0;
+
+    // Keep pinned tabs grouped before unpinned tabs while preserving order within each group
+    candidates.sort((a, b) => Number(Boolean(b.st.pinned)) - Number(Boolean(a.st.pinned)));
 
     const restored = [];
     let skipped = 0;
 
-    for (let i = 0; i < savedTabs.length; i++) {
-        const st = savedTabs[i];
-        if (!st || !st.leftLocation) {
-            skipped++;
-            continue;
-        }
+    for (let i = 0; i < candidates.length; i++) {
+        const { origIdx, st } = candidates[i];
         const leftLoc = await _mainValidateLocation(st.leftLocation);
         if (!leftLoc) {
             skipped++;
@@ -331,6 +344,7 @@ async function _mainRestoreSavedSession() {
 
         const rightLoc = st.rightLocation ? await _mainValidateLocation(st.rightLocation) : null;
         const tab = createExplorerTab(leftLoc);
+        tab.pinned = !!st.pinned;
         const ratio = Number(st.splitRatio);
         tab.splitRatio = (Number.isFinite(ratio) && ratio >= 0.15 && ratio <= 0.85) ? ratio : 0.5;
 
@@ -350,7 +364,7 @@ async function _mainRestoreSavedSession() {
         }
 
         state.tabs.push(tab);
-        restored.push({ origIdx: i, tab });
+        restored.push({ origIdx, tab });
     }
 
     if (restored.length === 0) {
@@ -387,6 +401,25 @@ async function _mainRestoreSavedSession() {
     return restored.length;
 }
 
+async function _mainOpenOrFocusLocation(loc, { skipPersist = false } = {}) {
+    if (!loc) return false;
+    const existing = findTabForLocation(loc);
+    if (existing && existing.tab) {
+        if (existing.tab.splitEnabled && existing.tab.rightPane === existing.pane) {
+            existing.tab.activePaneSide = 'right';
+        } else {
+            existing.tab.activePaneSide = 'left';
+        }
+        switchTab(existing.tab.id);
+        if (existing.pane && existing.pane.isStale) {
+            await reloadPane(existing.pane);
+        }
+        return true;
+    }
+    await openNewExplorerTab(loc, { activate: true, skipPersist });
+    return true;
+}
+
 async function _mainOpenCliPaths(rawArgs, opts = {}) {
     const skipPersist = Boolean(opts && opts.skipPersist);
     const paths = _mainFilterCliPaths(rawArgs);
@@ -399,15 +432,15 @@ async function _mainOpenCliPaths(rawArgs, opts = {}) {
             const info = await api.inspect_path({ path: raw });
             if (!info || !info.exists) continue;
             if (info.isMix) {
-                await openNewExplorerTab(
+                await _mainOpenOrFocusLocation(
                     { kind: 'mix', rootPath: info.canonicalPath, nestedChain: [] },
-                    { activate: true, skipPersist }
+                    { skipPersist }
                 );
                 opened++;
             } else if (info.isDir) {
-                await openNewExplorerTab(
+                await _mainOpenOrFocusLocation(
                     { kind: 'dir', path: info.canonicalPath },
-                    { activate: true, skipPersist }
+                    { skipPersist }
                 );
                 opened++;
             } else if (/\.(bag|idx)$/i.test(info.canonicalPath || raw)) {
@@ -418,14 +451,14 @@ async function _mainOpenCliPaths(rawArgs, opts = {}) {
                     fileName
                 });
                 if (summary) {
-                    await openNewExplorerTab(
+                    await _mainOpenOrFocusLocation(
                         {
                             kind: 'bag',
                             parent: { kind: 'dir', path: parentDir },
                             bagName: summary.bagName || fileName.replace(/\.idx$/i, '.bag'),
                             idxName: summary.idxName || fileName.replace(/\.bag$/i, '.idx')
                         },
-                        { activate: true, skipPersist }
+                        { skipPersist }
                     );
                     opened++;
                 }
@@ -635,6 +668,9 @@ async function _mainBootstrap() {
         if (initInfo) {
             state.drives = Array.isArray(initInfo.drives) ? initInfo.drives : [];
             state.defaultDir = initInfo.defaultDir ? initInfo.defaultDir : (state.drives[0] || '');
+            if (typeof initInfo.fileAssociationsSupported === 'boolean') {
+                state.fileAssociationsSupported = initInfo.fileAssociationsSupported;
+            }
         }
         initTooltips();
         await initPipHostWindow(windowBootstrap);
@@ -833,7 +869,7 @@ async function _mainBootstrap() {
                 if (!exists) return;
                 if (state.tabs.length > 1) {
                     const prevClosed = state.closedTabs.slice();
-                    await closeTab(tabId);
+                    await closeTab(tabId, { force: true });
                     state.closedTabs = prevClosed;
                 }
                 updateStatusBar();
@@ -867,6 +903,9 @@ async function _mainBootstrap() {
         }
         state.drives = Array.isArray(initInfo && initInfo.drives) ? initInfo.drives : [];
         state.defaultDir = (initInfo && initInfo.defaultDir) ? initInfo.defaultDir : (state.drives[0] || '');
+        if (initInfo && typeof initInfo.fileAssociationsSupported === 'boolean') {
+            state.fileAssociationsSupported = initInfo.fileAssociationsSupported;
+        }
 
         if (windowBootstrap && windowBootstrap.kind === 'tabs' && Array.isArray(windowBootstrap.tabs) && windowBootstrap.tabs.length > 0) {
             const activateIndex = Number.isInteger(windowBootstrap.activateIndex) ? windowBootstrap.activateIndex : 0;
@@ -895,8 +934,12 @@ async function _mainBootstrap() {
         showNotification(err && err.message ? err.message : t('main_startup_error'), 'error', 6000);
     }
 
-    // Sync file association status, window title summary, and inspector slot
+    // Sync file association status, OS clipboard probe, window title summary, and inspector slot
     syncFileAssociationsMenuState();
+    refreshOsClipboardProbe();
+    window.addEventListener('focus', () => {
+        refreshOsClipboardProbe();
+    });
     syncWindowSummary();
     updateStatusBar();
     updateToolbarState();

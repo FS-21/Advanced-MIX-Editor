@@ -539,7 +539,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> AmeResult<()> {
     Ok(())
 }
 
-fn is_path_same_or_descendant(candidate: &Path, ancestor: &Path) -> bool {
+pub(crate) fn is_path_same_or_descendant(candidate: &Path, ancestor: &Path) -> bool {
     let cand_key = normalize_root_key(&canonical_clean_path(candidate).to_string_lossy());
     let anc_key = normalize_root_key(&canonical_clean_path(ancestor).to_string_lossy());
     if cand_key == anc_key {
@@ -563,7 +563,8 @@ enum PlannedDiskAction {
 }
 
 /// Transfers `Disk` files/folders, `MixEntry`, and/or `BagEntry` items into a destination disk directory.
-/// Strictly rejects `is_cut == true` if any source item is `MixEntry` or `BagEntry`.
+/// Disk sources are moved directly when `is_cut == true`; archive sources are extracted atomically
+/// and their indices are reported in `transferred_source_indices` for post-commit archive cleanup.
 pub fn transfer_to_disk(
     items: &[TransferItem],
     dest_dir: &Path,
@@ -571,17 +572,6 @@ pub fn transfer_to_disk(
     conflict_policy: ConflictPolicy,
     resolutions: Option<&[ItemResolution]>,
 ) -> AmeResult<TransferResult> {
-    if is_cut
-        && items.iter().any(|item| {
-            matches!(
-                item,
-                TransferItem::MixEntry { .. } | TransferItem::BagEntry { .. }
-            )
-        })
-    {
-        return Err(AmeError::CutNotAllowedForMix);
-    }
-
     if !dest_dir.exists() {
         return Err(AmeError::NotFound(dest_dir.to_string_lossy().to_string()));
     }
@@ -801,6 +791,7 @@ pub fn transfer_to_disk(
     let mut transferred = 0usize;
     let mut skipped = 0usize;
     let mut created_names: Vec<String> = Vec::new();
+    let mut transferred_indices: Vec<usize> = Vec::new();
 
     for action in plan {
         match action {
@@ -929,11 +920,13 @@ pub fn transfer_to_disk(
 
                 transferred += 1;
                 created_names.push(dest_name);
+                transferred_indices.push(item_idx);
             }
         }
     }
 
-    Ok(TransferResult::ok(transferred, skipped, created_names))
+    Ok(TransferResult::ok(transferred, skipped, created_names)
+        .with_transferred_indices(transferred_indices))
 }
 
 #[cfg(test)]

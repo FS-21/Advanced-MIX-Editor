@@ -713,6 +713,8 @@ export function showPreferencesDialog(options = {}) {
     const singleInstanceMode = (state.prefs && String(state.prefs.singleInstanceMode || '').trim().toLowerCase() === 'window')
         ? 'window'
         : 'tab';
+    const rawSessionMode = state.prefs ? String(state.prefs.sessionRestoreMode || '').trim().toLowerCase() : 'pinned';
+    const sessionRestoreMode = (rawSessionMode === 'all' || rawSessionMode === 'clean') ? rawSessionMode : 'pinned';
     const showSplash = !state.prefs || state.prefs.showSplash !== false;
     const confirmDiskMove = !state.prefs || state.prefs.confirmDiskMove !== false;
     const checkUpdatesOnStartup = !state.prefs || state.prefs.checkUpdatesOnStartup !== false;
@@ -767,6 +769,24 @@ export function showPreferencesDialog(options = {}) {
         `;
     }).join('');
 
+    const showAssocCard = state.fileAssociationsSupported !== false;
+    const assocCardHtml = showAssocCard
+        ? `
+                    <div class="pref-card">
+                        <div class="pref-card-title" data-i18n="pref_card_assoc">${escapeHtml(t('pref_card_assoc'))}</div>
+                        <div style="font-size:12px; color:var(--text-muted);" data-i18n="pref_assoc_desc">${escapeHtml(t('pref_assoc_desc'))}</div>
+                        <div class="pref-assoc-row">
+                            <span class="pref-status-badge" id="prefAssocStatus">${escapeHtml(t('pref_assoc_checking'))}</span>
+                            <div class="pref-assoc-actions">
+                                <button type="button" class="btn btn-sm btn-accent" id="prefBtnRegister" data-i18n="pref_assoc_btn_register" data-i18n-tooltip="tt_pref_assoc_register" data-tooltip="${escapeHtml(t('tt_pref_assoc_register'))}">${escapeHtml(t('pref_assoc_btn_register'))}</button>
+                                <button type="button" class="btn btn-sm btn-cancel" id="prefBtnUnregister" data-i18n="pref_assoc_btn_unregister" data-i18n-tooltip="tt_pref_assoc_unregister" data-tooltip="${escapeHtml(t('tt_pref_assoc_unregister'))}">${escapeHtml(t('pref_assoc_btn_unregister'))}</button>
+                            </div>
+                        </div>
+                        <div id="prefAssocMsg" style="display:none;"></div>
+                    </div>
+        `
+        : '';
+
     const dialog = _dlgMountDialog({
         title: t('pref_title'),
         titleI18nKey: 'pref_title',
@@ -787,18 +807,7 @@ export function showPreferencesDialog(options = {}) {
 
             <div class="pref-tab-panels">
                 <div class="pref-tab-panel" data-pref-panel="general"${activeTab === 'general' ? '' : ' hidden'}>
-                    <div class="pref-card">
-                        <div class="pref-card-title" data-i18n="pref_card_assoc">${escapeHtml(t('pref_card_assoc'))}</div>
-                        <div style="font-size:12px; color:var(--text-muted);" data-i18n="pref_assoc_desc">${escapeHtml(t('pref_assoc_desc'))}</div>
-                        <div class="pref-assoc-row">
-                            <span class="pref-status-badge" id="prefAssocStatus">${escapeHtml(t('pref_assoc_checking'))}</span>
-                            <div class="pref-assoc-actions">
-                                <button type="button" class="btn btn-sm btn-accent" id="prefBtnRegister" data-i18n="pref_assoc_btn_register" data-i18n-tooltip="tt_pref_assoc_register" data-tooltip="${escapeHtml(t('tt_pref_assoc_register'))}">${escapeHtml(t('pref_assoc_btn_register'))}</button>
-                                <button type="button" class="btn btn-sm btn-cancel" id="prefBtnUnregister" data-i18n="pref_assoc_btn_unregister" data-i18n-tooltip="tt_pref_assoc_unregister" data-tooltip="${escapeHtml(t('tt_pref_assoc_unregister'))}">${escapeHtml(t('pref_assoc_btn_unregister'))}</button>
-                            </div>
-                        </div>
-                        <div id="prefAssocMsg" style="display:none;"></div>
-                    </div>
+                    ${assocCardHtml}
 
                     <div class="pref-card">
                         <div class="pref-card-title" data-i18n="pref_card_general">${escapeHtml(t('pref_card_general'))}</div>
@@ -822,6 +831,15 @@ export function showPreferencesDialog(options = {}) {
                                 <option value="window" ${singleInstanceMode === 'window' ? 'selected' : ''} data-i18n="pref_single_instance_window">${escapeHtml(t('pref_single_instance_window'))}</option>
                             </select>
                             <span class="dlg-checkbox-hint" data-i18n="pref_single_instance_hint">${escapeHtml(t('pref_single_instance_hint'))}</span>
+                        </div>
+                        <div class="form-field-stack">
+                            <label for="selPrefSessionRestore" data-i18n="pref_session_restore_label">${escapeHtml(t('pref_session_restore_label'))}</label>
+                            <select id="selPrefSessionRestore" class="select-dark" data-i18n-tooltip="tt_pref_session_restore" data-tooltip="${escapeHtml(t('tt_pref_session_restore'))}">
+                                <option value="pinned" ${sessionRestoreMode === 'pinned' ? 'selected' : ''} data-i18n="pref_session_restore_pinned">${escapeHtml(t('pref_session_restore_pinned'))}</option>
+                                <option value="all" ${sessionRestoreMode === 'all' ? 'selected' : ''} data-i18n="pref_session_restore_all">${escapeHtml(t('pref_session_restore_all'))}</option>
+                                <option value="clean" ${sessionRestoreMode === 'clean' ? 'selected' : ''} data-i18n="pref_session_restore_clean">${escapeHtml(t('pref_session_restore_clean'))}</option>
+                            </select>
+                            <span class="dlg-checkbox-hint" data-i18n="pref_session_restore_hint">${escapeHtml(t('pref_session_restore_hint'))}</span>
                         </div>
                         <div class="form-field-stack">
                             <label class="checkbox-row checkbox-row-stacked" data-i18n-tooltip="tt_pref_show_splash" data-tooltip="${escapeHtml(t('tt_pref_show_splash'))}">
@@ -952,6 +970,7 @@ export function showPreferencesDialog(options = {}) {
         const langSel = dialog.querySelector('#selPrefLanguage');
         const sizeSel = dialog.querySelector('#selPrefSizeFormat');
         const singleInstSel = dialog.querySelector('#selPrefSingleInstance');
+        const sessionRestoreSel = dialog.querySelector('#selPrefSessionRestore');
         const splashChk = dialog.querySelector('#chkPrefSplash');
         const confirmDiskMoveChk = dialog.querySelector('#chkPrefConfirmDiskMove');
         const checkUpdatesChk = dialog.querySelector('#chkPrefCheckUpdates');
@@ -988,6 +1007,7 @@ export function showPreferencesDialog(options = {}) {
             recordingActionId = null;
             setHotkeyRecording(false);
             window.removeEventListener('keydown', onRecordKeyDown, true);
+            window.removeEventListener('mousedown', onRecordMouseDown, true);
             if (keepCancelGuard && wasRecording) {
                 dialog.dataset.hkRecording = '1';
                 cancelGuardTimer = setTimeout(() => {
@@ -1208,7 +1228,12 @@ export function showPreferencesDialog(options = {}) {
             const combo = eventToHotkeyCombo(e);
             if (!combo) return;
 
+            commitRecordedCombo(combo);
+        };
+
+        const commitRecordedCombo = (combo) => {
             const targetId = recordingActionId;
+            if (!targetId || !combo) return;
             const prevCombo = getHotkeyCombo(targetId);
             stopRecording(false);
 
@@ -1234,6 +1259,19 @@ export function showPreferencesDialog(options = {}) {
             renderShortcutsTab();
         };
 
+        const onRecordMouseDown = (e) => {
+            if (!recordingActionId) return;
+            if (e.button !== 3 && e.button !== 4) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') {
+                e.stopImmediatePropagation();
+            }
+            const combo = eventToHotkeyCombo(e);
+            if (!combo) return;
+            commitRecordedCombo(combo);
+        };
+
         const startRecording = (actionId) => {
             pendingConflict = null;
             if (recordingActionId === actionId) {
@@ -1246,6 +1284,7 @@ export function showPreferencesDialog(options = {}) {
             dialog.dataset.hkRecording = '1';
             setHotkeyRecording(true);
             window.addEventListener('keydown', onRecordKeyDown, true);
+            window.addEventListener('mousedown', onRecordMouseDown, true);
             renderShortcutsTab();
             const recBtn = hkListEl ? hkListEl.querySelector(`[data-hk-record="${actionId}"]`) : null;
             if (recBtn) recBtn.focus();
@@ -1413,6 +1452,7 @@ export function showPreferencesDialog(options = {}) {
         };
 
         const renderAssocStatus = () => {
+            if (!assocStatusEl) return;
             assocStatusEl.classList.remove('registered', 'not-registered');
             if (assocState === 'registered') {
                 assocStatusEl.classList.add('registered');
@@ -1426,12 +1466,14 @@ export function showPreferencesDialog(options = {}) {
         };
 
         const showAssocFeedback = (msg, kind = 'info') => {
+            if (!assocMsgEl) return;
             assocMsgEl.style.display = 'block';
             assocMsgEl.className = kind === 'error' ? 'dialog-danger-box' : 'dialog-info-box';
             assocMsgEl.textContent = msg;
         };
 
         const refreshAssoc = async () => {
+            if (!showAssocCard || !assocStatusEl) return;
             assocState = 'checking';
             renderAssocStatus();
             try {
@@ -1443,37 +1485,39 @@ export function showPreferencesDialog(options = {}) {
             renderAssocStatus();
         };
 
-        btnReg.addEventListener('click', async () => {
-            btnReg.disabled = true;
-            btnUnreg.disabled = true;
-            try {
-                await api.registerFileAssociations();
-                await refreshAssoc();
-                showAssocFeedback(t('pref_assoc_msg_registered'), 'info');
-                changed = true;
-            } catch (err) {
-                showAssocFeedback(err && err.message ? err.message : t('pref_assoc_msg_error'), 'error');
-            } finally {
-                btnReg.disabled = false;
-                btnUnreg.disabled = false;
-            }
-        });
+        if (btnReg && btnUnreg) {
+            btnReg.addEventListener('click', async () => {
+                btnReg.disabled = true;
+                btnUnreg.disabled = true;
+                try {
+                    await api.registerFileAssociations();
+                    await refreshAssoc();
+                    showAssocFeedback(t('pref_assoc_msg_registered'), 'info');
+                    changed = true;
+                } catch (err) {
+                    showAssocFeedback(err && err.message ? err.message : t('pref_assoc_msg_error'), 'error');
+                } finally {
+                    btnReg.disabled = false;
+                    btnUnreg.disabled = false;
+                }
+            });
 
-        btnUnreg.addEventListener('click', async () => {
-            btnReg.disabled = true;
-            btnUnreg.disabled = true;
-            try {
-                await api.unregisterFileAssociations();
-                await refreshAssoc();
-                showAssocFeedback(t('pref_assoc_msg_unregistered'), 'info');
-                changed = true;
-            } catch (err) {
-                showAssocFeedback(err && err.message ? err.message : t('pref_assoc_msg_error'), 'error');
-            } finally {
-                btnReg.disabled = false;
-                btnUnreg.disabled = false;
-            }
-        });
+            btnUnreg.addEventListener('click', async () => {
+                btnReg.disabled = true;
+                btnUnreg.disabled = true;
+                try {
+                    await api.unregisterFileAssociations();
+                    await refreshAssoc();
+                    showAssocFeedback(t('pref_assoc_msg_unregistered'), 'info');
+                    changed = true;
+                } catch (err) {
+                    showAssocFeedback(err && err.message ? err.message : t('pref_assoc_msg_error'), 'error');
+                } finally {
+                    btnReg.disabled = false;
+                    btnUnreg.disabled = false;
+                }
+            });
+        }
 
         langSel.addEventListener('change', () => {
             setLanguage(langSel.value);
@@ -1508,6 +1552,18 @@ export function showPreferencesDialog(options = {}) {
                     state.prefs = {};
                 }
                 state.prefs.singleInstanceMode = singleInstSel.value === 'window' ? 'window' : 'tab';
+                savePersistedState(true);
+                changed = true;
+            });
+        }
+
+        if (sessionRestoreSel) {
+            sessionRestoreSel.addEventListener('change', () => {
+                if (!state.prefs || typeof state.prefs !== 'object') {
+                    state.prefs = {};
+                }
+                const next = String(sessionRestoreSel.value || '').trim().toLowerCase();
+                state.prefs.sessionRestoreMode = (next === 'all' || next === 'clean') ? next : 'pinned';
                 savePersistedState(true);
                 changed = true;
             });

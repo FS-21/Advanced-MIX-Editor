@@ -52,8 +52,8 @@ export const HOTKEY_DEFINITIONS = Object.freeze([
     Object.freeze({ id: 'edit-path', section: 'navigation', labelKey: 'hk_act_edit_path', defaultCombo: 'Ctrl+L' }),
     Object.freeze({ id: 'reload-pane', section: 'navigation', labelKey: 'dlg_sc_reload_pane', defaultCombo: 'F5' }),
     Object.freeze({ id: 'reload-all', section: 'navigation', labelKey: 'hk_act_reload_all', defaultCombo: 'Ctrl+F5' }),
-    Object.freeze({ id: 'nav-back', section: 'navigation', labelKey: 'hk_act_nav_back', defaultCombo: 'Alt+ArrowLeft' }),
-    Object.freeze({ id: 'nav-forward', section: 'navigation', labelKey: 'hk_act_nav_forward', defaultCombo: 'Alt+ArrowRight' }),
+    Object.freeze({ id: 'nav-back', section: 'navigation', labelKey: 'hk_act_nav_back', defaultCombo: 'Alt+ArrowLeft', fallbackCombos: Object.freeze(['MouseBack', 'BrowserBack']) }),
+    Object.freeze({ id: 'nav-forward', section: 'navigation', labelKey: 'hk_act_nav_forward', defaultCombo: 'Alt+ArrowRight', fallbackCombos: Object.freeze(['MouseForward', 'BrowserForward']) }),
     Object.freeze({ id: 'nav-up', section: 'navigation', labelKey: 'dlg_sc_go_up', defaultCombo: 'Backspace' }),
 
     // Viewers & Playback
@@ -67,9 +67,12 @@ export const HOTKEY_DEFINITIONS = Object.freeze([
 
 const _HK_DEF_MAP = new Map(HOTKEY_DEFINITIONS.map((def) => [def.id, def]));
 
-const _HK_IGNORED_KEYS = new Set([
+const _HK_MODIFIER_KEYS = new Set([
     'Control', 'Shift', 'Alt', 'Meta', 'AltGraph',
-    'CapsLock', 'NumLock', 'ScrollLock',
+    'CapsLock', 'NumLock', 'ScrollLock'
+]);
+
+const _HK_NON_CHAR_KEYS = new Set([
     'Dead', 'Process', 'Unidentified'
 ]);
 
@@ -145,7 +148,15 @@ const _HK_KEY_ALIASES = Object.freeze({
     numpadsubtract: 'NumpadSubtract',
     numpadmultiply: 'NumpadMultiply',
     numpaddivide: 'NumpadDivide',
-    numpaddecimal: 'NumpadDecimal'
+    numpaddecimal: 'NumpadDecimal',
+    mouseback: 'MouseBack',
+    mouse4: 'MouseBack',
+    xbutton1: 'MouseBack',
+    mouseforward: 'MouseForward',
+    mouse5: 'MouseForward',
+    xbutton2: 'MouseForward',
+    browserback: 'BrowserBack',
+    browserforward: 'BrowserForward'
 });
 
 const _HK_CODE_MAP = Object.freeze({
@@ -191,7 +202,9 @@ const _HK_CODE_MAP = Object.freeze({
     NumpadSubtract: 'NumpadSubtract',
     NumpadMultiply: 'NumpadMultiply',
     NumpadDivide: 'NumpadDivide',
-    NumpadDecimal: 'NumpadDecimal'
+    NumpadDecimal: 'NumpadDecimal',
+    BrowserBack: 'BrowserBack',
+    BrowserForward: 'BrowserForward'
 });
 
 const _HK_LAYOUT_PUNCT_KEYS = new Set([
@@ -329,7 +342,7 @@ function _hkNormalizeEventCode(code) {
 
 function _hkNormalizeEventKey(key, code) {
     if (!key || typeof key !== 'string') return '';
-    if (_HK_IGNORED_KEYS.has(key)) return '';
+    if (_HK_MODIFIER_KEYS.has(key) || _HK_NON_CHAR_KEYS.has(key)) return '';
     if (code && typeof code === 'string' && code.startsWith('Numpad') && code !== 'NumpadEnter') {
         if (Object.prototype.hasOwnProperty.call(_HK_CODE_MAP, code)) {
             return _HK_CODE_MAP[code];
@@ -338,9 +351,27 @@ function _hkNormalizeEventKey(key, code) {
     return _hkNormalizeKeyToken(key);
 }
 
+function _hkMouseButtonToken(e) {
+    if (!e || typeof e.button !== 'number') return '';
+    if (e.button === 3) return 'MouseBack';
+    if (e.button === 4) return 'MouseForward';
+    return '';
+}
+
 export function eventToHotkeyCombo(e) {
-    if (!e || !e.key) return '';
-    if (_HK_IGNORED_KEYS.has(e.key)) return '';
+    if (!e) return '';
+    if (e.key === undefined && typeof e.button === 'number') {
+        const btnToken = _hkMouseButtonToken(e);
+        if (!btnToken) return '';
+        return _hkSerializeParsed({
+            ctrl: !!(e.ctrlKey || e.metaKey),
+            alt: !!e.altKey,
+            shift: !!e.shiftKey,
+            key: btnToken
+        });
+    }
+    if (!e.key) return '';
+    if (_HK_MODIFIER_KEYS.has(e.key)) return '';
 
     const keyToken = _hkNormalizeEventKey(e.key, e.code) || _hkNormalizeEventCode(e.code);
     if (!keyToken) return '';
@@ -375,6 +406,10 @@ function _hkFormatKeyDisplay(keyToken, asciiOnly = false) {
         case 'NumpadMultiply': return 'Num*';
         case 'NumpadDivide': return 'Num/';
         case 'NumpadDecimal': return 'Num.';
+        case 'MouseBack': return asciiOnly ? 'Mouse4' : t('hk_key_mouse_back');
+        case 'MouseForward': return asciiOnly ? 'Mouse5' : t('hk_key_mouse_forward');
+        case 'BrowserBack': return asciiOnly ? 'BrowserBack' : t('hk_key_mouse_back');
+        case 'BrowserForward': return asciiOnly ? 'BrowserForward' : t('hk_key_mouse_forward');
         default:
             if (keyToken.startsWith('Numpad')) {
                 return `Num${keyToken.slice(6)}`;
@@ -526,10 +561,8 @@ function _hkIsComboClaimedByOther(canonicalCombo, excludeActionId) {
     return false;
 }
 
-function _hkEventMatchesCombo(e, canonicalCombo) {
-    if (!e || !e.key || !canonicalCombo) return false;
-    if (_HK_IGNORED_KEYS.has(e.key)) return false;
-
+function _hkEventMatchesCombo(e, canonicalCombo, excludeActionId = null) {
+    if (!e || !canonicalCombo) return false;
     const parsed = _hkParseCombo(canonicalCombo);
     if (!parsed) return false;
 
@@ -537,11 +570,34 @@ function _hkEventMatchesCombo(e, canonicalCombo) {
     const alt = !!e.altKey;
     const shift = !!e.shiftKey;
 
+    if (e.key === undefined && typeof e.button === 'number') {
+        const btnToken = _hkMouseButtonToken(e);
+        if (!btnToken) return false;
+        return ctrl === parsed.ctrl && alt === parsed.alt && shift === parsed.shift && btnToken === parsed.key;
+    }
+
+    if (!e.key || _HK_MODIFIER_KEYS.has(e.key)) return false;
+
+    const keyFromKey = _hkNormalizeEventKey(e.key, e.code);
+
+    // Allow AltGr-produced punctuation (reported as Ctrl+Alt on Windows) to match Ctrl+<punct>
+    // on European keyboard layouts where [, ], \, etc. live behind AltGr.
+    if (
+        parsed.ctrl && !parsed.alt &&
+        ctrl && alt && shift === parsed.shift &&
+        _HK_LAYOUT_PUNCT_KEYS.has(parsed.key) &&
+        keyFromKey && keyFromKey === parsed.key
+    ) {
+        const altGrCombo = _hkSerializeParsed({ ctrl: true, alt: true, shift: parsed.shift, key: parsed.key });
+        if (!_hkIsComboClaimedByOther(altGrCombo, excludeActionId)) {
+            return true;
+        }
+    }
+
     if (ctrl !== parsed.ctrl || alt !== parsed.alt || shift !== parsed.shift) {
         return false;
     }
 
-    const keyFromKey = _hkNormalizeEventKey(e.key, e.code);
     if (keyFromKey && keyFromKey === parsed.key) {
         return true;
     }
@@ -551,7 +607,7 @@ function _hkEventMatchesCombo(e, canonicalCombo) {
         return false;
     }
 
-    // Fallback to physical key code for non-ASCII keyboard layouts or shifted punctuation
+    // Fallback to physical key code for non-ASCII layouts, dead keys, or shifted punctuation
     if (!keyFromKey) {
         return true;
     }
@@ -565,19 +621,19 @@ function _hkEventMatchesCombo(e, canonicalCombo) {
 }
 
 export function matchesHotkey(actionId, e) {
-    if (!e || !e.key) return false;
+    if (!e || (!e.key && typeof e.button !== 'number')) return false;
     const def = _HK_DEF_MAP.get(actionId);
     if (!def) return false;
 
     const activeCombo = getHotkeyCombo(actionId);
-    if (activeCombo && _hkEventMatchesCombo(e, activeCombo)) {
+    if (activeCombo && _hkEventMatchesCombo(e, activeCombo, actionId)) {
         return true;
     }
 
     if (!isHotkeyModified(actionId) && Array.isArray(def.fallbackCombos)) {
         for (let i = 0; i < def.fallbackCombos.length; i++) {
             const fb = def.fallbackCombos[i];
-            if (!_hkIsComboClaimedByOther(fb, actionId) && _hkEventMatchesCombo(e, fb)) {
+            if (!_hkIsComboClaimedByOther(fb, actionId) && _hkEventMatchesCombo(e, fb, actionId)) {
                 return true;
             }
         }
@@ -586,7 +642,7 @@ export function matchesHotkey(actionId, e) {
 }
 
 export function matchHotkeyAction(e, candidateActionIds = null) {
-    if (!e || !e.key) return null;
+    if (!e || (!e.key && typeof e.button !== 'number')) return null;
     if (Array.isArray(candidateActionIds)) {
         for (let i = 0; i < candidateActionIds.length; i++) {
             if (matchesHotkey(candidateActionIds[i], e)) return candidateActionIds[i];
@@ -629,6 +685,34 @@ function _hkPatchTooltipShortcut(rawTip, actionId) {
     return patchedFirst + rest;
 }
 
+export function getActionTooltip(tipKey, actionId) {
+    return _hkPatchTooltipShortcut(t(tipKey), actionId);
+}
+
+export function getPalettePillTooltip({ path = '', defaultTipKey = 'mv_pill_choose_tip', showCycle = true } = {}) {
+    const openDisp = getShortcutDisplay('open-palette');
+    const prevDisp = getShortcutDisplay('palette-prev');
+    const nextDisp = getShortcutDisplay('palette-next');
+    const cyclePart = showCycle
+        ? (prevDisp && nextDisp
+            ? t('mv_pill_tip_cycle_keys', { prev: prevDisp, next: nextDisp })
+            : ((prevDisp || nextDisp) ? t('mv_pill_tip_cycle_one', { key: prevDisp || nextDisp }) : ''))
+        : '';
+
+    const cleanPath = String(path || '').trim();
+    if (cleanPath) {
+        const openPart = openDisp
+            ? t('mv_pill_tip_choose_key', { key: openDisp })
+            : t('mv_pill_tip_choose_click');
+        const detail = cyclePart ? `${openPart} · ${cyclePart}` : openPart;
+        return `${cleanPath}\n${detail}`;
+    }
+
+    const base = _hkPatchTooltipShortcut(t(defaultTipKey || 'mv_pill_choose_tip'), 'open-palette');
+    if (!cyclePart) return base;
+    return `${base}\n${cyclePart}`;
+}
+
 export function syncMenuShortcuts(root = document) {
     if (!root || typeof root.querySelectorAll !== 'function') return;
 
@@ -650,6 +734,24 @@ export function syncMenuShortcuts(root = document) {
         if (!tipKey) return;
         const patched = _hkPatchTooltipShortcut(t(tipKey), actionId);
         el.setAttribute('data-tooltip', patched);
+    });
+
+    root.querySelectorAll('[data-hk-tip-action][data-hk-tip-key]').forEach((el) => {
+        const actionId = el.getAttribute('data-hk-tip-action');
+        const tipKey = el.getAttribute('data-hk-tip-key');
+        if (!actionId || !tipKey || !_HK_DEF_MAP.has(actionId)) return;
+        el.setAttribute('data-tooltip', getActionTooltip(tipKey, actionId));
+    });
+
+    root.querySelectorAll('[data-hk-pal-pill]').forEach((el) => {
+        const palPath = el.getAttribute('data-hk-pal-path') || '';
+        const fallbackKey = el.getAttribute('data-hk-pal-fallback') || 'mv_pill_choose_tip';
+        const showCycle = el.getAttribute('data-hk-pal-cycle') !== '0';
+        el.setAttribute('data-tooltip', getPalettePillTooltip({
+            path: palPath,
+            defaultTipKey: fallbackKey,
+            showCycle
+        }));
     });
 
     for (let i = 0; i < _HK_ELEMENT_ACTION_MAP.length; i++) {

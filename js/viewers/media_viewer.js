@@ -8,6 +8,7 @@
 import { ICONS, PALETTE_APPLY_MODES } from '../core/constants.js';
 import { api } from '../core/native_bridge.js';
 import { t } from '../i18n/index.js';
+import { getActionTooltip, getPalettePillTooltip } from '../core/hotkeys.js';
 import {
     state,
     cloneLocation,
@@ -2771,13 +2772,13 @@ async function _mvRenderImageViewer(pane, entry, target, mountEl, inst, seq) {
             </div>
             <div class="media-toolbar-row media-palette-row">
                 <div class="palette-pill-bar">
-                    <button type="button" class="media-btn media-btn-icon" data-mv-act="pal-prev" data-tooltip="${escapeHtml(t('mv_btn_pal_prev_tip'))}">◀</button>
-                    <button type="button" class="palette-pill" data-mv-act="pal-popover" data-tooltip="${escapeHtml(t('mv_pill_choose_tip'))}">
+                    <button type="button" class="media-btn media-btn-icon" data-mv-act="pal-prev" data-hk-tip-action="palette-prev" data-hk-tip-key="mv_btn_pal_prev_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_prev_tip', 'palette-prev'))}">◀</button>
+                    <button type="button" class="palette-pill" data-mv-act="pal-popover" data-hk-pal-pill data-hk-pal-fallback="mv_pill_choose_tip" data-hk-pal-path="" data-tooltip="${escapeHtml(getPalettePillTooltip({ defaultTipKey: 'mv_pill_choose_tip' }))}">
                         <span class="palette-strip-mini" data-mv-pill-strip></span>
                         <span class="palette-pill-name" data-mv-pill-name>${escapeHtml(t('mv_pill_choose'))}</span>
                         <span>▾</span>
                     </button>
-                    <button type="button" class="media-btn media-btn-icon" data-mv-act="pal-next" data-tooltip="${escapeHtml(t('mv_btn_pal_next_tip'))}">▶</button>
+                    <button type="button" class="media-btn media-btn-icon" data-mv-act="pal-next" data-hk-tip-action="palette-next" data-hk-tip-key="mv_btn_pal_next_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_next_tip', 'palette-next'))}">▶</button>
                     <button type="button" class="palette-pin-btn" data-mv-act="pal-pin" data-tooltip="${escapeHtml(t('mv_btn_pin_tip'))}">${ICONS.pin}</button>
                 </div>
                 <select class="media-select" data-mv-mode data-tooltip="${escapeHtml(t('mv_mode_select_tip'))}">${modeOptionsHtml}</select>
@@ -2836,13 +2837,16 @@ async function _mvRenderImageViewer(pane, entry, target, mountEl, inst, seq) {
         const pal = viewState.previewPalOverride || getEffectivePalette();
         const isPinned = !!(tab && tab.kind === 'explorer' && tab.pinnedPalette);
         if (pal) {
+            const palPath = pal.fullPathTooltip || pal.name || '';
             pillStrip.innerHTML = _mvBuildStripSpansHtml(pal.previewStrip);
             pillName.textContent = pal.name || t('mv_palette_default_alias');
-            pillBtn.setAttribute('data-tooltip', t('mv_pill_active_tip', { path: pal.fullPathTooltip || pal.name }));
+            pillBtn.setAttribute('data-hk-pal-path', palPath);
+            pillBtn.setAttribute('data-tooltip', getPalettePillTooltip({ path: palPath, defaultTipKey: 'mv_pill_choose_tip' }));
         } else {
             pillStrip.innerHTML = '';
             pillName.textContent = t('mv_pill_choose');
-            pillBtn.setAttribute('data-tooltip', t('mv_pill_choose_tip'));
+            pillBtn.setAttribute('data-hk-pal-path', '');
+            pillBtn.setAttribute('data-tooltip', getPalettePillTooltip({ defaultTipKey: 'mv_pill_choose_tip' }));
         }
         pinBtn.classList.toggle('pinned', isPinned);
         compareBtn.classList.toggle('active', viewState.compareWithPalette || !!viewState.previewPalOverride);

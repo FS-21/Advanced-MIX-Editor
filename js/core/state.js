@@ -45,12 +45,20 @@ export const state = {
     tabs: [],
     activeTabId: null,
     closedTabs: [],
-    clipboard: null, // { mode: 'copy' | 'cut', sourceLocation, items: TransferItem[], sourcePaneId }
+    clipboard: null, // { mode: 'copy' | 'cut', sourceLocation, items: TransferItem[], sourcePaneId, osSeq?, supersededOsSeq?, bagCompatible?, dirPaths? }
+    osClipboard: {
+        hasFiles: false,
+        count: 0,
+        isCut: false,
+        seq: 0,
+        allBagCompatible: true
+    },
     drives: [],
     defaultDir: '',
     lastDir: '',
     configPath: '',
     isPortable: true,
+    fileAssociationsSupported: true,
     session: {
         activeTabIndex: 0,
         tabs: []
@@ -75,6 +83,7 @@ export const state = {
         skippedUpdateVersion: '',
         lastUpdateCheckTs: 0,
         singleInstanceMode: 'tab',
+        sessionRestoreMode: 'pinned',
         language: 'en',
         audioVolume: 80,
         audioMuted: false,
@@ -382,6 +391,7 @@ export function createExplorerTab(location = null) {
     return {
         id: _stateNextId('tab'),
         kind: 'explorer',
+        pinned: false,
         splitEnabled: false,
         splitRatio: 0.5,
         activePaneSide: 'left',
@@ -421,6 +431,7 @@ export function createSearchTab(initialScopes = [], initialQuery = '') {
     return {
         id: _stateNextId('search'),
         kind: 'search',
+        pinned: false,
         query: String(initialQuery || ''),
         useRegex: false,
         includeNestedMix: true,
@@ -437,6 +448,40 @@ export function createSearchTab(initialScopes = [], initialQuery = '') {
         collapsedGroups: new Set(),
         selectedHitIndex: -1
     };
+}
+
+export function getEffectiveClipboardSummary() {
+    const internal = (state.clipboard && Array.isArray(state.clipboard.items) && state.clipboard.items.length > 0)
+        ? state.clipboard
+        : null;
+    const os = state.osClipboard;
+    const osMatchesOrPredatesInternal = !!(
+        internal &&
+        os &&
+        (
+            (internal.osSeq && os.seq === internal.osSeq) ||
+            (internal.supersededOsSeq && os.seq === internal.supersededOsSeq)
+        )
+    );
+    if (os && os.hasFiles && Number(os.count) > 0 && !osMatchesOrPredatesInternal) {
+        return {
+            source: 'os',
+            count: Number(os.count),
+            mode: os.isCut ? 'cut' : 'copy',
+            sourceLocation: null,
+            bagCompatible: os.allBagCompatible !== false
+        };
+    }
+    if (internal) {
+        return {
+            source: 'internal',
+            count: internal.items.length,
+            mode: internal.mode === 'cut' ? 'cut' : 'copy',
+            sourceLocation: internal.sourceLocation || null,
+            bagCompatible: internal.bagCompatible !== false
+        };
+    }
+    return null;
 }
 
 export function getActiveTab() {
@@ -602,6 +647,7 @@ function _stateCleanSavedTabSession(raw) {
     const splitRatio = Number.isFinite(ratioRaw) ? Math.min(0.8, Math.max(0.2, ratioRaw)) : 0.5;
 
     return {
+        pinned: !!raw.pinned,
         splitEnabled: !!raw.splitEnabled && !!rightLocation,
         splitRatio,
         activePaneIndex: raw.activePaneIndex === 1 ? 1 : 0,
@@ -645,6 +691,7 @@ function _stateSerializeSessionFromTabs() {
         }
 
         savedTabs.push({
+            pinned: !!tab.pinned,
             splitEnabled: !!tab.splitEnabled && !!rightLocation,
             splitRatio,
             activePaneIndex: isRightActive ? 1 : 0,
@@ -814,6 +861,10 @@ function _stateBuildConfigPayload() {
             singleInstanceMode: String(state.prefs.singleInstanceMode || '').trim().toLowerCase() === 'window'
                 ? 'window'
                 : 'tab',
+            sessionRestoreMode: (() => {
+                const m = String(state.prefs.sessionRestoreMode || '').trim().toLowerCase();
+                return (m === 'all' || m === 'clean') ? m : 'pinned';
+            })(),
             language: (typeof state.prefs.language === 'string' && state.prefs.language.trim())
                 ? state.prefs.language.trim().toLowerCase()
                 : 'en',
@@ -962,6 +1013,10 @@ function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
             state.prefs.singleInstanceMode = cfg.prefs.singleInstanceMode.trim().toLowerCase() === 'window'
                 ? 'window'
                 : 'tab';
+        }
+        if (typeof cfg.prefs.sessionRestoreMode === 'string') {
+            const m = cfg.prefs.sessionRestoreMode.trim().toLowerCase();
+            state.prefs.sessionRestoreMode = (m === 'all' || m === 'clean') ? m : 'pinned';
         }
         if (typeof cfg.prefs.language === 'string' && cfg.prefs.language.trim()) {
             state.prefs.language = cfg.prefs.language.trim().toLowerCase();

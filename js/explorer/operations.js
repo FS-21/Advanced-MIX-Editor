@@ -1,8 +1,8 @@
 /**
  * Advanced MIX Editor — File & MIX Operations
- * Handles Copy, Cut (strictly disk-only), Paste with conflict resolution &
- * 4-barrier swapLocked recovery, Duplicate, Create Folder, Create MIX,
- * MIX Properties, Checksum Verification, Rename, Delete, and Drag-Drop transfers.
+ * Handles Copy, Cut (disk folders, MIX archives, and BAG audio banks), Paste with
+ * conflict resolution & 4-barrier swapLocked recovery, Duplicate, Create Folder,
+ * Create MIX, MIX Properties, Checksum Verification, Rename, Delete, and Drag-Drop transfers.
  */
 
 import { api } from '../core/native_bridge.js';
@@ -46,8 +46,57 @@ import {
 import { renderTabs } from './tabs.js';
 import { releaseVideoPipIfAffected } from '../viewers/video_viewer.js';
 
-function _opsGetCutBlockedMsg() {
-    return t('op_cut_blocked_mix');
+const _OPS_BAG_AUDIO_EXTS = new Set(['wav', 'aud', 'voc', 'mp3', 'ogg', 'flac']);
+
+export function isBagAudioFilename(name) {
+    const s = String(name || '').trim();
+    const dot = s.lastIndexOf('.');
+    if (dot <= 0 || dot >= s.length - 1) return false;
+    return _OPS_BAG_AUDIO_EXTS.has(s.slice(dot + 1).toLowerCase());
+}
+
+function _opsAreSelectedEntriesBagCompatible(location, selected) {
+    if (!Array.isArray(selected) || selected.length === 0) return false;
+    if (isBagLocation(location)) return true;
+    const inMix = isMixLocation(location);
+    for (let i = 0; i < selected.length; i++) {
+        const e = selected[i];
+        if (!e) continue;
+        if (e.isDir) continue;
+        if (inMix && e.nameKnown === false) continue;
+        if (!isBagAudioFilename(e.name)) return false;
+    }
+    return true;
+}
+
+function _opsFindFirstBagIncompatibleItem(items, knownDirPathKeys = null) {
+    if (!Array.isArray(items)) return null;
+    for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (!it) continue;
+        if (it.kind === 'bagEntry') continue;
+        if (it.kind === 'mixEntry') {
+            if (it.nameKnown === false) continue;
+            if (!isBagAudioFilename(it.entryName)) {
+                return String(it.entryName || '');
+            }
+            continue;
+        }
+        if (it.kind === 'disk' && it.path) {
+            if (knownDirPathKeys && knownDirPathKeys.has(normalizePathKey(it.path))) {
+                continue;
+            }
+            const base = basenameOfPath(it.path) || it.path;
+            const dot = base.lastIndexOf('.');
+            if (dot > 0 && dot < base.length - 1) {
+                const ext = base.slice(dot + 1).toLowerCase();
+                if (!_OPS_BAG_AUDIO_EXTS.has(ext) && !/^\d+$/.test(ext)) {
+                    return base;
+                }
+            }
+        }
+    }
+    return null;
 }
 
 function _opsIsArchiveLocation(loc) {
@@ -242,6 +291,71 @@ export async function handleSwapLockedResult(result, targetPane = null) {
     return current;
 }
 
+function _opsSyncClipboardToOs(clipSnapshot) {
+    if (!clipSnapshot || !Array.isArray(clipSnapshot.items) || clipSnapshot.items.length === 0) {
+        return;
+    }
+    const isCut = clipSnapshot.mode === 'cut';
+    api.write_os_file_clipboard({
+        items: clipSnapshot.items,
+        isCut
+    }).then((res) => {
+        if (!res || typeof res !== 'object') return;
+        if (state.clipboard !== clipSnapshot) return;
+        if (res.synced) {
+            clipSnapshot.osSeq = Number(res.seq || 0);
+            clipSnapshot.supersededOsSeq = Number(res.seq || 0);
+            state.osClipboard = {
+                hasFiles: Number(res.count || 0) > 0,
+                count: Number(res.count || 0),
+                isCut: !!res.isCut,
+                seq: Number(res.seq || 0),
+                allBagCompatible: clipSnapshot.bagCompatible !== false
+            };
+            updateToolbarState();
+            updateStatusBar();
+        } else {
+            if (Number(res.seq || 0) > 0) {
+                clipSnapshot.supersededOsSeq = Number(res.seq || 0);
+            }
+            if (res.skippedReason === 'tooLarge') {
+                showNotification(t('op_os_clipboard_too_large'), 'info', 4200);
+            }
+            updateToolbarState();
+            updateStatusBar();
+        }
+    }).catch((err) => {
+        console.warn('[operations] write_os_file_clipboard:', err);
+    });
+}
+
+export async function refreshOsClipboardProbe() {
+    try {
+        const res = await api.probe_os_file_clipboard();
+        if (!res || typeof res !== 'object') return;
+        const nextSeq = Number(res.seq || 0);
+        state.osClipboard = {
+            hasFiles: !!res.hasFiles,
+            count: Number(res.count || 0),
+            isCut: !!res.isCut,
+            seq: nextSeq,
+            allBagCompatible: res.allBagCompatible !== false
+        };
+        // Clear stale disk cut state when Windows Explorer already consumed our cut via Ctrl+V
+        if (
+            state.clipboard &&
+            state.clipboard.mode === 'cut' &&
+            state.clipboard.osSeq &&
+            nextSeq !== state.clipboard.osSeq
+        ) {
+            state.clipboard = null;
+            refreshActivePanesDom();
+        }
+        updateToolbarState();
+        updateStatusBar();
+    } catch (_) {}
+}
+
 export function copySelected(pane) {
     if (!pane || !pane.location) return false;
     const selected = getSelectedEntries(pane);
@@ -251,17 +365,25 @@ export function copySelected(pane) {
     }
 
     const items = buildTransferItemsFromEntries(pane.location, selected);
+    const dirPaths = !_opsIsArchiveLocation(pane.location)
+        ? selected.filter((e) => e && e.isDir).map((e) => joinDiskPath(pane.location.path, e.name))
+        : [];
     state.clipboard = {
         mode: 'copy',
         sourceLocation: cloneLocation(pane.location),
         items,
         sourcePaneId: pane.id,
-        selectedKeys: Array.from(pane.selectedKeys)
+        selectedKeys: Array.from(pane.selectedKeys),
+        osSeq: 0,
+        supersededOsSeq: Number((state.osClipboard && state.osClipboard.seq) || 0),
+        bagCompatible: _opsAreSelectedEntriesBagCompatible(pane.location, selected),
+        dirPaths
     };
 
     refreshActivePanesDom();
     updateStatusBar();
     updateToolbarState();
+    _opsSyncClipboardToOs(state.clipboard);
     showNotification(
         items.length === 1 ? t('op_copied_one') : t('op_copied_many', { count: items.length }),
         'info',
@@ -273,12 +395,6 @@ export function copySelected(pane) {
 export function cutSelected(pane) {
     if (!pane || !pane.location) return false;
 
-    // STRICT RULE: Cutting is strictly forbidden when source is a MIX or BAG archive
-    if (_opsIsArchiveLocation(pane.location)) {
-        showNotification(_opsGetCutBlockedMsg(), 'warning', 5000);
-        return false;
-    }
-
     const selected = getSelectedEntries(pane);
     if (selected.length === 0) {
         showNotification(t('op_select_to_cut'), 'info', 2500);
@@ -286,17 +402,25 @@ export function cutSelected(pane) {
     }
 
     const items = buildTransferItemsFromEntries(pane.location, selected);
+    const dirPaths = !_opsIsArchiveLocation(pane.location)
+        ? selected.filter((e) => e && e.isDir).map((e) => joinDiskPath(pane.location.path, e.name))
+        : [];
     state.clipboard = {
         mode: 'cut',
         sourceLocation: cloneLocation(pane.location),
         items,
         sourcePaneId: pane.id,
-        selectedKeys: Array.from(pane.selectedKeys)
+        selectedKeys: Array.from(pane.selectedKeys),
+        osSeq: 0,
+        supersededOsSeq: Number((state.osClipboard && state.osClipboard.seq) || 0),
+        bagCompatible: _opsAreSelectedEntriesBagCompatible(pane.location, selected),
+        dirPaths
     };
 
     refreshActivePanesDom();
     updateStatusBar();
     updateToolbarState();
+    _opsSyncClipboardToOs(state.clipboard);
     showNotification(
         items.length === 1 ? t('op_cut_one') : t('op_cut_many', { count: items.length }),
         'info',
@@ -314,6 +438,58 @@ function _opsIsSameOrDescendantDiskPath(destPath, srcPath) {
     return d.startsWith(prefix);
 }
 
+function _opsGetDestArchiveDiskPaths(destination) {
+    if (!destination) return [];
+    if (isMixLocation(destination) && destination.rootPath) {
+        return [destination.rootPath];
+    }
+    if (isBagLocation(destination) && destination.parent) {
+        if (isMixLocation(destination.parent) && destination.parent.rootPath) {
+            return [destination.parent.rootPath];
+        }
+        if (destination.parent.path) {
+            return [
+                joinDiskPath(destination.parent.path, destination.bagName),
+                joinDiskPath(destination.parent.path, destination.idxName)
+            ];
+        }
+    }
+    return [];
+}
+
+function _opsIsNestedArchiveSelfCut(item, destination) {
+    if (!item || item.kind !== 'mixEntry' || !destination) return false;
+    const srcRoot = normalizePathKey(item.rootPath);
+    const srcChain = Array.isArray(item.nestedChain) ? item.nestedChain : [];
+    const entryId = Number(item.entryId) >>> 0;
+
+    let destMix = null;
+    let bagNames = null;
+    if (isMixLocation(destination)) {
+        destMix = destination;
+    } else if (isBagLocation(destination) && isMixLocation(destination.parent)) {
+        destMix = destination.parent;
+        bagNames = [
+            String(destination.bagName || '').toLowerCase(),
+            String(destination.idxName || '').toLowerCase()
+        ];
+    }
+    if (!destMix || normalizePathKey(destMix.rootPath) !== srcRoot) return false;
+    const destChain = Array.isArray(destMix.nestedChain) ? destMix.nestedChain : [];
+    if (destChain.length < srcChain.length) return false;
+    for (let i = 0; i < srcChain.length; i++) {
+        if ((Number(destChain[i].id) >>> 0) !== (Number(srcChain[i].id) >>> 0)) return false;
+    }
+    if (destChain.length > srcChain.length && (Number(destChain[srcChain.length].id) >>> 0) === entryId) {
+        return true;
+    }
+    if (bagNames && destChain.length === srcChain.length) {
+        const lowerName = String(item.entryName || '').toLowerCase();
+        if (bagNames.includes(lowerName)) return true;
+    }
+    return false;
+}
+
 export async function executeTransfer(items, destination, options = {}) {
     const {
         isCut = false,
@@ -321,43 +497,78 @@ export async function executeTransfer(items, destination, options = {}) {
         sourceLocation = null,
         sourcePaneId = null,
         expectedDestGeneration = null,
-        skipMoveConfirm = false
+        skipMoveConfirm = false,
+        knownDirPaths = null
     } = options;
 
     if (!destination || !Array.isArray(items) || items.length === 0) {
         return null;
     }
 
-    // STRICT RULE: Never allow cut when ANY source is a MIX/BAG OR destination is a MIX/BAG
+    // Audio banks (.bag) only store audio entries — validate before confirmation or transfer.
+    if (isBagLocation(destination)) {
+        const dirKeySet = Array.isArray(knownDirPaths) && knownDirPaths.length > 0
+            ? new Set(knownDirPaths.map((p) => normalizePathKey(p)))
+            : null;
+        const badName = _opsFindFirstBagIncompatibleItem(items, dirKeySet);
+        if (badName) {
+            showNotification(t('op_bag_audio_only_error', { name: badName }), 'warning', 5000);
+            return null;
+        }
+    }
+
     const hasArchiveSource =
         _opsIsArchiveLocation(sourceLocation) ||
         items.some((it) => it && (it.kind === 'mixEntry' || it.kind === 'bagEntry'));
-    if (isCut && (hasArchiveSource || _opsIsArchiveLocation(destination))) {
-        showNotification(_opsGetCutBlockedMsg(), 'warning', 5000);
-        return null;
-    }
+    const isArchiveDest = _opsIsArchiveLocation(destination);
 
-    if (isCut && !_opsIsArchiveLocation(destination) && destination.path) {
-        if (sourceLocation && !isMixLocation(sourceLocation) && !isBagLocation(sourceLocation) && locationsEqual(sourceLocation, destination)) {
-            showNotification(t('op_same_folder_noop'), 'info', 2500);
+    if (isCut) {
+        if (sourceLocation && locationsEqual(sourceLocation, destination)) {
+            showNotification(
+                t(isArchiveDest ? 'op_same_container_noop' : 'op_same_folder_noop'),
+                'info',
+                2500
+            );
             return null;
         }
+
+        const destArchivePaths = _opsGetDestArchiveDiskPaths(destination);
         for (let i = 0; i < items.length; i++) {
             const it = items[i];
-            if (it && it.kind === 'disk' && it.path && _opsIsSameOrDescendantDiskPath(destination.path, it.path)) {
-                showNotification(t('op_move_into_self_error', { name: basenameOfPath(it.path) || it.path }), 'warning', 4500);
+            if (!it) continue;
+            if (it.kind === 'disk' && it.path) {
+                if (!isArchiveDest && destination.path && _opsIsSameOrDescendantDiskPath(destination.path, it.path)) {
+                    showNotification(t('op_move_into_self_error', { name: basenameOfPath(it.path) || it.path }), 'warning', 4500);
+                    return null;
+                }
+                for (let j = 0; j < destArchivePaths.length; j++) {
+                    if (_opsIsSameOrDescendantDiskPath(destArchivePaths[j], it.path)) {
+                        showNotification(t('op_move_into_self_error', { name: basenameOfPath(it.path) || it.path }), 'warning', 4500);
+                        return null;
+                    }
+                }
+            } else if (_opsIsNestedArchiveSelfCut(it, destination)) {
+                showNotification(t('op_move_into_self_error', { name: it.entryName || '' }), 'warning', 4500);
                 return null;
             }
         }
+
         const shouldConfirmMove = !skipMoveConfirm && (!state.prefs || state.prefs.confirmDiskMove !== false);
         if (shouldConfirmMove) {
-            const names = items.map((it) => (it && it.path ? (basenameOfPath(it.path) || it.path) : '')).filter(Boolean);
+            const names = items
+                .map((it) => {
+                    if (!it) return '';
+                    if (it.kind === 'mixEntry' || it.kind === 'bagEntry') return String(it.entryName || '');
+                    return it.path ? (basenameOfPath(it.path) || it.path) : '';
+                })
+                .filter(Boolean);
             const resolvedSrcLoc = sourceLocation || (items[0] && items[0].path ? { kind: 'dir', path: dirnameOfPath(items[0].path) } : null);
             const moveRes = await showConfirmMoveDialog({
                 count: items.length,
                 names,
                 sourceLocation: resolvedSrcLoc,
-                destLocation: destination
+                destLocation: destination,
+                isArchiveInvolved: hasArchiveSource || isArchiveDest
             });
             if (!moveRes || !moveRes.confirmed) {
                 return { status: 'cancelled' };
@@ -375,7 +586,7 @@ export async function executeTransfer(items, destination, options = {}) {
     const destGen =
         expectedDestGeneration !== null && expectedDestGeneration !== undefined
             ? expectedDestGeneration
-            : (targetPane && locationsEqual(targetPane.location, destination) && _opsIsArchiveLocation(destination)
+            : (targetPane && locationsEqual(targetPane.location, destination) && isArchiveDest
                 ? targetPane.generation
                 : null);
 
@@ -388,6 +599,18 @@ export async function executeTransfer(items, destination, options = {}) {
         if (cutPaths.length > 0) {
             releaseVideoPipIfAffected({ paths: cutPaths });
         }
+        const cutMixRoots = new Set();
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            if (!it) continue;
+            if (it.kind === 'mixEntry' && it.rootPath) {
+                cutMixRoots.add(it.rootPath);
+            } else if (it.kind === 'bagEntry' && it.parent) {
+                const r = _opsGetRootMixPath(it.parent);
+                if (r) cutMixRoots.add(r);
+            }
+        }
+        cutMixRoots.forEach((mixRoot) => releaseVideoPipIfAffected({ mixRoot }));
     }
     const destMixRoot = _opsGetRootMixPath(destination);
     if (destMixRoot) {
@@ -483,6 +706,7 @@ export async function executeTransfer(items, destination, options = {}) {
 
         if (isCut && state.clipboard && state.clipboard.mode === 'cut') {
             state.clipboard = null;
+            refreshActivePanesDom();
         }
 
         const reloadedPanes = new Set();
@@ -579,36 +803,124 @@ export async function executeTransfer(items, destination, options = {}) {
 
 export async function pasteInto(targetPane) {
     if (!targetPane || !targetPane.location) return null;
-    const clip = state.clipboard;
-    if (!clip || !Array.isArray(clip.items) || clip.items.length === 0) {
+
+    const internalClip = (state.clipboard && Array.isArray(state.clipboard.items) && state.clipboard.items.length > 0)
+        ? state.clipboard
+        : null;
+    const osClip = await api.read_os_file_clipboard().catch(() => null);
+    if (osClip && typeof osClip === 'object') {
+        state.osClipboard = {
+            hasFiles: !!osClip.hasFiles,
+            count: Array.isArray(osClip.paths) ? osClip.paths.length : 0,
+            isCut: !!osClip.isCut,
+            seq: Number(osClip.seq || 0),
+            allBagCompatible: osClip.allBagCompatible !== false
+        };
+    }
+
+    const osSeqNum = Number((osClip && osClip.seq) || 0);
+    const osMatchesOrPredatesInternal = !!(
+        internalClip &&
+        osClip &&
+        (
+            (internalClip.osSeq && osSeqNum === internalClip.osSeq) ||
+            (internalClip.supersededOsSeq && osSeqNum === internalClip.supersededOsSeq)
+        )
+    );
+    const useExternalOs = !!(
+        osClip &&
+        osClip.hasFiles &&
+        Array.isArray(osClip.paths) &&
+        osClip.paths.length > 0 &&
+        !osMatchesOrPredatesInternal
+    );
+
+    if (useExternalOs) {
+        const isCut = !!osClip.isCut;
+        if (isBagLocation(targetPane.location) && osClip.allBagCompatible === false) {
+            const badPath = osClip.paths.find((p) => !isBagAudioFilename(basenameOfPath(p) || p)) || osClip.paths[0];
+            showNotification(t('op_bag_audio_only_error', { name: basenameOfPath(badPath) || badPath }), 'warning', 5000);
+            return null;
+        }
+        const items = osClip.paths.map((p) => ({
+            kind: 'disk',
+            path: p,
+            targetName: null
+        }));
+        const firstDir = osClip.paths[0] ? dirnameOfPath(osClip.paths[0]) : '';
+        const sourceLocation = firstDir ? { kind: 'dir', path: firstDir } : null;
+        if (
+            isCut &&
+            sourceLocation &&
+            !_opsIsArchiveLocation(targetPane.location) &&
+            osClip.paths.every((p) => locationsEqual({ kind: 'dir', path: dirnameOfPath(p) }, targetPane.location))
+        ) {
+            await api.clear_os_file_clipboard_if_seq({ expectedSeq: osSeqNum }).catch(() => {});
+            await refreshOsClipboardProbe();
+            showNotification(t('op_same_folder_noop'), 'info', 2500);
+            return null;
+        }
+
+        const res = await executeTransfer(items, targetPane.location, {
+            isCut,
+            targetPane,
+            sourceLocation
+        });
+        if (isCut && res && res.status === 'ok') {
+            await api.clear_os_file_clipboard_if_seq({ expectedSeq: osSeqNum }).catch(() => {});
+            await refreshOsClipboardProbe();
+        }
+        return res;
+    }
+
+    const clip = internalClip;
+    if (!clip) {
         showNotification(t('op_clipboard_empty'), 'info', 2500);
         return null;
     }
 
     const isCut = clip.mode === 'cut';
 
-    // STRICT RULE: Block cut paste if source OR destination is a MIX or BAG
-    if (isCut && (_opsIsArchiveLocation(clip.sourceLocation) || _opsIsArchiveLocation(targetPane.location))) {
-        showNotification(_opsGetCutBlockedMsg(), 'warning', 5000);
+    if (isBagLocation(targetPane.location) && clip.bagCompatible === false) {
+        const dirKeySet = Array.isArray(clip.dirPaths) && clip.dirPaths.length > 0
+            ? new Set(clip.dirPaths.map((p) => normalizePathKey(p)))
+            : null;
+        const badName = _opsFindFirstBagIncompatibleItem(clip.items, dirKeySet) || '';
+        showNotification(t('op_bag_audio_only_error', { name: badName }), 'warning', 5000);
         return null;
     }
 
-    // Cutting into the exact same disk directory is a no-op
+    // Cutting into the exact same folder, MIX, or BAG is a safe no-op
     if (isCut && locationsEqual(clip.sourceLocation, targetPane.location)) {
+        const prevSeq = clip.osSeq || null;
         state.clipboard = null;
+        if (prevSeq) {
+            api.clear_os_file_clipboard_if_seq({ expectedSeq: prevSeq }).catch(() => {});
+        }
         refreshActivePanesDom();
         updateStatusBar();
         updateToolbarState();
-        showNotification(t('op_same_folder_noop'), 'info', 2500);
+        showNotification(
+            t(_opsIsArchiveLocation(targetPane.location) ? 'op_same_container_noop' : 'op_same_folder_noop'),
+            'info',
+            2500
+        );
         return null;
     }
 
-    return executeTransfer(clip.items, targetPane.location, {
+    const prevOsSeq = clip.osSeq || null;
+    const res = await executeTransfer(clip.items, targetPane.location, {
         isCut,
         targetPane,
         sourceLocation: clip.sourceLocation,
-        sourcePaneId: clip.sourcePaneId
+        sourcePaneId: clip.sourcePaneId,
+        knownDirPaths: clip.dirPaths || null
     });
+    if (isCut && res && res.status === 'ok' && prevOsSeq) {
+        api.clear_os_file_clipboard_if_seq({ expectedSeq: prevOsSeq }).catch(() => {});
+        refreshOsClipboardProbe();
+    }
+    return res;
 }
 
 export async function transferDroppedPaths(osPaths, targetPane, targetLocationOverride = null) {
@@ -663,11 +975,16 @@ export async function transferInternalDrag(dragData, targetPane, targetLocationO
         return null;
     }
 
+    const knownDirPaths = (Array.isArray(dragData.entries) && dragData.sourceLocation && !_opsIsArchiveLocation(dragData.sourceLocation))
+        ? dragData.entries.filter((e) => e && e.isDir).map((e) => joinDiskPath(dragData.sourceLocation.path, e.name))
+        : null;
+
     return executeTransfer(dragData.items, destination, {
         isCut,
         targetPane,
         sourceLocation: dragData.sourceLocation || null,
-        sourcePaneId: dragData.sourcePaneId || null
+        sourcePaneId: dragData.sourcePaneId || null,
+        knownDirPaths
     });
 }
 
@@ -1442,10 +1759,12 @@ export function copySearchHit(hit) {
         sourceLocation: cloneLocation(hit.containerLocation),
         items: [item],
         sourcePaneId: null,
-        selectedKeys: []
+        selectedKeys: [],
+        osSeq: 0
     };
     updateStatusBar();
     updateToolbarState();
+    _opsSyncClipboardToOs(state.clipboard);
     showNotification(t('op_hit_copied', { name: hit.name }), 'info', 2500);
     return true;
 }
@@ -1461,6 +1780,117 @@ export async function extractSearchHitToFolder(hit) {
             targetPane: null,
             sourceLocation: hit.containerLocation
         });
+    } catch (err) {
+        showNotification(err && err.message ? err.message : t('op_extract_failed'), 'error', 4500);
+        return null;
+    }
+}
+
+function _opsResolveExtractDefaultDir(location) {
+    if (!location || typeof location !== 'object') {
+        return state.lastDir || state.defaultDir || null;
+    }
+    if (location.kind === 'dir' && location.path) {
+        return location.path;
+    }
+    if (location.kind === 'mix' && location.rootPath) {
+        return dirnameOfPath(location.rootPath) || state.lastDir || state.defaultDir || null;
+    }
+    if (location.kind === 'bag' && location.parent) {
+        return _opsResolveExtractDefaultDir(location.parent);
+    }
+    return state.lastDir || state.defaultDir || null;
+}
+
+export async function extractSelectedToFolder(pane) {
+    if (!pane || !pane.location || !_opsIsArchiveLocation(pane.location)) return null;
+    const selected = getSelectedEntries(pane);
+    if (selected.length === 0) {
+        showNotification(t('op_select_to_extract'), 'info', 2500);
+        return null;
+    }
+    const items = buildTransferItemsFromEntries(pane.location, selected);
+    if (items.length === 0) return null;
+    try {
+        const destDir = await api.pick_folder({ defaultDir: _opsResolveExtractDefaultDir(pane.location) });
+        if (!destDir) return null;
+        return await executeTransfer(items, { kind: 'dir', path: destDir }, {
+            isCut: false,
+            targetPane: null,
+            sourceLocation: pane.location
+        });
+    } catch (err) {
+        showNotification(err && err.message ? err.message : t('op_extract_failed'), 'error', 4500);
+        return null;
+    }
+}
+
+export async function extractArchiveToFolder(archiveLocation, options = {}) {
+    if (!archiveLocation || !_opsIsArchiveLocation(archiveLocation)) return null;
+    const {
+        entries = null,
+        subfolderParentDir = null,
+        subfolderName = null,
+        reloadDiskPane = null
+    } = options || {};
+
+    try {
+        let entryList = Array.isArray(entries) ? entries : null;
+        if (!entryList) {
+            const listed = await api.list_location({ location: archiveLocation, verifyChecksum: false });
+            entryList = Array.isArray(listed && listed.entries) ? listed.entries : [];
+        }
+        if (entryList.length === 0) {
+            showNotification(t('op_archive_empty_extract'), 'info', 2800);
+            return null;
+        }
+
+        const items = buildTransferItemsFromEntries(archiveLocation, entryList);
+        if (items.length === 0) {
+            showNotification(t('op_archive_empty_extract'), 'info', 2800);
+            return null;
+        }
+
+        let targetDir = null;
+        let createdFolderName = null;
+
+        if (subfolderParentDir && subfolderName) {
+            const cleanName = String(subfolderName).trim();
+            if (!cleanName) return null;
+            const candidatePath = joinDiskPath(subfolderParentDir, cleanName);
+            const existing = await api.inspect_path({ path: candidatePath }).catch(() => null);
+            if (existing && existing.exists && !existing.isDir) {
+                showNotification(t('op_extract_subfolder_file_conflict', { name: cleanName }), 'warning', 4500);
+                return null;
+            }
+            if (!existing || !existing.exists) {
+                const created = await api.create_folder({
+                    dirPath: subfolderParentDir,
+                    name: cleanName,
+                    sourcePaneId: reloadDiskPane ? reloadDiskPane.id : null
+                });
+                targetDir = (created && created.createdPath) ? created.createdPath : candidatePath;
+                createdFolderName = (created && created.name) ? created.name : cleanName;
+            } else {
+                targetDir = existing.canonicalPath || candidatePath;
+                createdFolderName = cleanName;
+            }
+        } else {
+            const defaultDir = _opsResolveExtractDefaultDir(archiveLocation);
+            targetDir = await api.pick_folder({ defaultDir });
+            if (!targetDir) return null;
+        }
+
+        const res = await executeTransfer(items, { kind: 'dir', path: targetDir }, {
+            isCut: false,
+            targetPane: null,
+            sourceLocation: archiveLocation
+        });
+
+        if (reloadDiskPane && createdFolderName && res && res.status === 'ok') {
+            await reloadPane(reloadDiskPane, { selectName: createdFolderName });
+        }
+        return res;
     } catch (err) {
         showNotification(err && err.message ? err.message : t('op_extract_failed'), 'error', 4500);
         return null;

@@ -839,13 +839,14 @@ pub fn insert_into_mix(
 
     // Pre-validate all sources and measure file sizes without holding handles open.
     struct PreparedSource {
+        src_idx: usize,
         source_name: String,
         preserved_id: Option<u32>,
         payload: EntryPayload,
     }
     let mut prepared: Vec<PreparedSource> = Vec::with_capacity(sources.len());
     let mut skipped_lmd: usize = 0;
-    for src in sources {
+    for (src_idx, src) in sources.into_iter().enumerate() {
         match src {
             InsertSource::DiskFile { path, target_name } => {
                 let valid_name = validate_entry_name(&target_name, false)?;
@@ -863,6 +864,7 @@ pub fn insert_into_mix(
                     )));
                 }
                 prepared.push(PreparedSource {
+                    src_idx,
                     source_name: valid_name,
                     preserved_id: None,
                     payload: EntryPayload::WholeFile {
@@ -885,6 +887,7 @@ pub fn insert_into_mix(
                         target_name
                     };
                     prepared.push(PreparedSource {
+                        src_idx,
                         source_name: display_name,
                         preserved_id: Some(raw_id),
                         payload: EntryPayload::FileSlice {
@@ -900,6 +903,7 @@ pub fn insert_into_mix(
                         continue;
                     }
                     prepared.push(PreparedSource {
+                        src_idx,
                         source_name: valid_name,
                         preserved_id: None,
                         payload: EntryPayload::FileSlice {
@@ -949,7 +953,8 @@ pub fn insert_into_mix(
         .unwrap_or_default();
 
     let mut conflicts: Vec<ConflictItem> = Vec::new();
-    let mut actions: Vec<(u32, Option<String>, EntryPayload)> = Vec::with_capacity(prepared.len());
+    let mut actions: Vec<(usize, u32, Option<String>, EntryPayload)> =
+        Vec::with_capacity(prepared.len());
     let mut skipped: usize = skipped_lmd;
 
     // First pass: detect conflicts & validate resolutions.
@@ -985,7 +990,7 @@ pub fn insert_into_mix(
                     } else {
                         Some(item.source_name)
                     };
-                    actions.push((base_id, action_name, item.payload));
+                    actions.push((item.src_idx, base_id, action_name, item.payload));
                 }
                 Some(("skip", _)) => {
                     skipped += 1;
@@ -1021,7 +1026,7 @@ pub fn insert_into_mix(
                         new_id,
                         (chosen_name.clone(), true, item.payload.size()),
                     );
-                    actions.push((new_id, Some(chosen_name), item.payload));
+                    actions.push((item.src_idx, new_id, Some(chosen_name), item.payload));
                 }
                 Some((other, _)) => {
                     return Err(AmeError::InvalidName(format!(
@@ -1050,7 +1055,7 @@ pub fn insert_into_mix(
                         } else {
                             Some(item.source_name)
                         };
-                        actions.push((base_id, action_name, item.payload));
+                        actions.push((item.src_idx, base_id, action_name, item.payload));
                     }
                     ConflictPolicy::Skip => {
                         skipped += 1;
@@ -1069,7 +1074,7 @@ pub fn insert_into_mix(
                             new_id,
                             (chosen_name.clone(), true, item.payload.size()),
                         );
-                        actions.push((new_id, Some(chosen_name), item.payload));
+                        actions.push((item.src_idx, new_id, Some(chosen_name), item.payload));
                     }
                 },
             }
@@ -1079,7 +1084,7 @@ pub fn insert_into_mix(
                 base_id,
                 (format!("0x{base_id:08X}"), false, item.payload.size()),
             );
-            actions.push((base_id, None, item.payload));
+            actions.push((item.src_idx, base_id, None, item.payload));
         } else {
             existing_names_lower.insert(base_lower);
             existing_ids.insert(base_id);
@@ -1087,7 +1092,7 @@ pub fn insert_into_mix(
                 base_id,
                 (item.source_name.clone(), true, item.payload.size()),
             );
-            actions.push((base_id, Some(item.source_name), item.payload));
+            actions.push((item.src_idx, base_id, Some(item.source_name), item.payload));
         }
     }
 
@@ -1096,9 +1101,10 @@ pub fn insert_into_mix(
     }
 
     let mut created_names: Vec<String> = Vec::with_capacity(actions.len());
+    let mut transferred_indices: Vec<usize> = Vec::with_capacity(actions.len());
     let mut needs_lmd = target.has_lmd;
 
-    for (id, name_opt, payload) in actions {
+    for (src_idx, id, name_opt, payload) in actions {
         if name_opt.is_some() && lookup_name(game, id).is_none() {
             needs_lmd = true;
         }
@@ -1115,6 +1121,7 @@ pub fn insert_into_mix(
             });
         }
         created_names.push(name_opt.unwrap_or_else(|| format!("0x{id:08X}")));
+        transferred_indices.push(src_idx);
     }
 
     if created_names.is_empty() {
@@ -1123,7 +1130,7 @@ pub fn insert_into_mix(
 
     let transferred = created_names.len();
     let spec = LevelWriteSpec::from_parsed(target, needs_lmd);
-    rewrite_chain_and_swap(
+    let mut res = rewrite_chain_and_swap(
         root_path,
         nested_chain,
         &chain,
@@ -1133,7 +1140,11 @@ pub fn insert_into_mix(
         transferred,
         skipped,
         created_names,
-    )
+    )?;
+    if res.status == "ok" {
+        res.transferred_source_indices = transferred_indices;
+    }
+    Ok(res)
 }
 
 /// Delete one or more entries by ID from a root or nested MIX archive.

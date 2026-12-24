@@ -9,6 +9,7 @@ import { checkForUpdates, openExternalUrl } from './update_checker.js';
 import { t } from '../i18n/index.js';
 import {
     matchesHotkey,
+    matchHotkeyAction,
     isHotkeyRecording,
     syncMenuShortcuts
 } from './hotkeys.js';
@@ -112,7 +113,8 @@ import {
 import {
     isActiveTmpViewer,
     saveActiveTmpViewer,
-    openActiveTmpPalettePopover
+    openActiveTmpPalettePopover,
+    cycleActiveTmpPalette
 } from '../viewers/tmp_viewer.js';
 import {
     isActiveMapViewer,
@@ -126,10 +128,12 @@ import {
 } from '../viewers/pip_manager.js';
 import { openMixRepairFlow } from '../explorer/mix_repair.js';
 import {
+    findPaneById,
     loadPaneLocation,
     reloadPane,
     navigatePaneBack,
     navigatePaneForward,
+    navigatePaneUp,
     selectAllInPane,
     invertSelectionInPane,
     deselectAllInPane,
@@ -190,6 +194,12 @@ function _menuDefaultPickDir() {
 export async function syncFileAssociationsMenuState() {
     const item = document.querySelector('#mainMenu [data-action="file-associations"]');
     if (!item) return;
+    if (state.fileAssociationsSupported === false) {
+        item.hidden = true;
+        item.classList.remove('menu-checked');
+        return;
+    }
+    item.hidden = false;
     try {
         const registered = await api.check_file_associations();
         item.classList.toggle('menu-checked', !!registered);
@@ -197,6 +207,7 @@ export async function syncFileAssociationsMenuState() {
 }
 
 async function _menuToggleFileAssociations() {
+    if (state.fileAssociationsSupported === false) return;
     try {
         const already = await api.check_file_associations();
         if (already) {
@@ -991,6 +1002,8 @@ function _menuBindKeyboardShortcuts() {
                 cycleActiveVxlPalette(-1);
             } else if (isActiveShpViewer()) {
                 cycleActiveShpPalette(-1);
+            } else if (isActiveTmpViewer()) {
+                cycleActiveTmpPalette(-1);
             } else {
                 cycleActivePalette(-1);
             }
@@ -1002,6 +1015,8 @@ function _menuBindKeyboardShortcuts() {
                 cycleActiveVxlPalette(1);
             } else if (isActiveShpViewer()) {
                 cycleActiveShpPalette(1);
+            } else if (isActiveTmpViewer()) {
+                cycleActiveTmpPalette(1);
             } else {
                 cycleActivePalette(1);
             }
@@ -1035,6 +1050,91 @@ function _menuBindKeyboardShortcuts() {
         }
         if (e.key === 'Escape' && !document.fullscreenElement) {
             hideAllPopups();
+        }
+    });
+
+    // Support Mouse Back (button 3) and Mouse Forward (button 4) navigation & custom bindings
+    const suppressMouseNavButton = (e) => {
+        if (e.button === 3 || e.button === 4) {
+            e.preventDefault();
+        }
+    };
+    window.addEventListener('mousedown', suppressMouseNavButton);
+    window.addEventListener('auxclick', suppressMouseNavButton);
+    window.addEventListener('mouseup', (e) => {
+        if (e.button !== 3 && e.button !== 4) return;
+        e.preventDefault();
+        if (isHotkeyRecording()) return;
+        if (_menuHasOpenDialog()) return;
+
+        const targetNode = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        const paneEl = targetNode && targetNode.closest ? targetNode.closest('.explorer-pane[data-pane-id]') : null;
+        const hoveredPane = paneEl ? findPaneById(paneEl.getAttribute('data-pane-id')) : null;
+        const targetPane = hoveredPane || getActivePane();
+
+        if (matchesHotkey('nav-back', e)) {
+            if (targetPane) navigatePaneBack(targetPane);
+            return;
+        }
+        if (matchesHotkey('nav-forward', e)) {
+            if (targetPane) navigatePaneForward(targetPane);
+            return;
+        }
+        if (matchesHotkey('nav-up', e)) {
+            if (targetPane && targetPane.parentLocation) navigatePaneUp(targetPane);
+            return;
+        }
+        if (matchesHotkey('prev-tab', e)) {
+            switchRelativeTab(-1);
+            return;
+        }
+        if (matchesHotkey('next-tab', e)) {
+            switchRelativeTab(1);
+            return;
+        }
+        if (matchesHotkey('palette-prev', e)) {
+            if (isActiveVxlViewer()) cycleActiveVxlPalette(-1);
+            else if (isActiveShpViewer()) cycleActiveShpPalette(-1);
+            else if (isActiveTmpViewer()) cycleActiveTmpPalette(-1);
+            else cycleActivePalette(-1);
+            return;
+        }
+        if (matchesHotkey('palette-next', e)) {
+            if (isActiveVxlViewer()) cycleActiveVxlPalette(1);
+            else if (isActiveShpViewer()) cycleActiveShpPalette(1);
+            else if (isActiveTmpViewer()) cycleActiveTmpPalette(1);
+            else cycleActivePalette(1);
+            return;
+        }
+        if (matchesHotkey('open-palette', e)) {
+            if (isActiveVxlViewer()) openPalettePopoverForActiveVxlViewer();
+            else if (isActiveShpViewer()) openPalettePopoverForActiveShpViewer();
+            else if (isActiveTmpViewer()) openActiveTmpPalettePopover();
+            else openPalettePopoverForActiveViewer();
+            return;
+        }
+        if (matchesHotkey('viewer-prev-frame', e)) {
+            if (isActiveVideoPlayer()) stepActiveVideoFrame(-1);
+            else if (isActiveVxlViewer()) stepActiveVxlFrame(-1);
+            else if (isActiveShpViewer()) stepActiveShpFrame(-1);
+            return;
+        }
+        if (matchesHotkey('viewer-next-frame', e)) {
+            if (isActiveVideoPlayer()) stepActiveVideoFrame(1);
+            else if (isActiveVxlViewer()) stepActiveVxlFrame(1);
+            else if (isActiveShpViewer()) stepActiveShpFrame(1);
+            return;
+        }
+        if (matchesHotkey('viewer-play-pause', e)) {
+            if (isActiveVideoPlayer()) toggleActiveVideoPlayback();
+            else if (isActiveVxlViewer()) toggleActiveVxlPlayback();
+            else if (isActiveShpViewer()) toggleActiveShpPlayback();
+            else toggleActiveAudioPlayback();
+            return;
+        }
+        const matched = matchHotkeyAction(e);
+        if (matched) {
+            dispatchAction(matched);
         }
     });
 }

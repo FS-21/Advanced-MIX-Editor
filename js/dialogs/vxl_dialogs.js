@@ -25,6 +25,10 @@ import {
     _dlgPaletteEntryKey,
     _dlgBuiltinGameTag
 } from './dialog_base.js';
+import {
+    createVxlRenderer,
+    vxlParsePartMeshBinary
+} from '../viewers/vxl_renderer.js';
 
 const _VXLD_BG_MODES = ['checker', 'dark', 'black', 'blue', 'magenta'];
 const _VXLD_GRID_MODES = ['off', 'ts', 'ra2'];
@@ -475,6 +479,7 @@ export function openVxlModalViewer({
         }
     }
 
+    let cleanupRef = null;
     return _dlgRunModal(dialog, null, (finish) => {
         const stageEl = dialog.querySelector('[data-vxl-m-stage]');
         const canvasEl = dialog.querySelector('[data-vxl-m-canvas]');
@@ -1342,6 +1347,7 @@ export function showVxlTurntableDialog({
         `
     });
 
+    let cleanupRef = null;
     return _dlgRunModal(dialog, null, (finish) => {
         const fmtSel = dialog.querySelector('#vxldTtFmt');
         const animSel = dialog.querySelector('#vxldTtAnimMode');
@@ -1794,6 +1800,7 @@ export function showVxlRenderToShpDialog({
         `
     });
 
+    let cleanupRef = null;
     return _dlgRunModal(dialog, null, (finish) => {
         const totalBadge = dialog.querySelector('#vxldShpTotalBadge');
         const largeWarn = dialog.querySelector('#vxldShpLargeWarn');
@@ -2128,6 +2135,7 @@ export function showVxlExportGeoDialog({
         `
     });
 
+    let cleanupRef = null;
     return _dlgRunModal(dialog, null, (finish) => {
         const fmtSel = dialog.querySelector('#vxldGeoFmt');
         const objHint = dialog.querySelector('#vxldGeoObjHint');
@@ -2525,6 +2533,7 @@ export function showVxlQuickEditDialog({
         `
     });
 
+    let cleanupRef = null;
     return _dlgRunModal(dialog, null, (finish) => {
         const tabBtns = Array.from(dialog.querySelectorAll('[data-vxld-qe-tab]'));
         const panels = Array.from(dialog.querySelectorAll('[data-vxld-qe-panel]'));
@@ -3182,6 +3191,7 @@ export function showHvaEditDialog({
         `
     });
 
+    let cleanupRef = null;
     return _dlgRunModal(dialog, null, (finish) => {
         const tabBtns = Array.from(dialog.querySelectorAll('[data-vxld-hva-tab]'));
         const panels = Array.from(dialog.querySelectorAll('[data-vxld-hva-panel]'));
@@ -3874,6 +3884,7 @@ export function showCreateVplDialog({
         `
     });
 
+    let cleanupRef = null;
     return _dlgRunModal(dialog, null, (finish) => {
         const presetSel = dialog.querySelector('#vxldVplPreset');
         const secInput = dialog.querySelector('#vxldVplSections');
@@ -4036,5 +4047,634 @@ export function showCreateVplDialog({
                 else nameInput.select();
             }
         }, 0);
+    });
+}
+
+const _VXLD_SECTION_DOT_COLORS = [
+    '#00f2ad', '#3db8ff', '#ffc73d', '#fa6b85',
+    '#b885ff', '#6bf25c', '#ff8f3d', '#47f0f0',
+    '#ff7adb', '#c7f24d', '#8aa8ff', '#f2ad85'
+];
+
+function _vxldImpTargetKey(tgt) {
+    if (!tgt || typeof tgt !== 'object') return '';
+    if (tgt.kind === 'disk') return `disk:${String(tgt.path || '').toLowerCase()}`;
+    if (tgt.kind === 'mixEntry') {
+        const ch = Array.isArray(tgt.nestedChain) ? tgt.nestedChain.map((s) => Number(s.id) >>> 0).join('/') : '';
+        return `mix:${String(tgt.rootPath || '').toLowerCase()}|${ch}|${Number(tgt.entryId) >>> 0}|${String(tgt.entryName || '').toLowerCase()}`;
+    }
+    return '';
+}
+
+function _vxldImpLocationFromTarget(tgt, fallbackLoc) {
+    if (!tgt || typeof tgt !== 'object') return fallbackLoc || null;
+    if (tgt.kind === 'mixEntry') {
+        return {
+            kind: 'mix',
+            rootPath: String(tgt.rootPath || ''),
+            nestedChain: Array.isArray(tgt.nestedChain)
+                ? tgt.nestedChain.map((s) => ({ id: Number(s.id) >>> 0, name: String(s.name || '') }))
+                : []
+        };
+    }
+    if (tgt.kind === 'disk' && tgt.path) {
+        const full = String(tgt.path);
+        const sep = Math.max(full.lastIndexOf('\\'), full.lastIndexOf('/'));
+        if (sep > 0) {
+            const parent = (sep === 2 && full[1] === ':') ? `${full.slice(0, 2)}\\` : full.slice(0, sep);
+            return { kind: 'dir', path: parent };
+        }
+    }
+    return fallbackLoc || null;
+}
+
+function _vxldBindMiniOrbitStage(stageEl, canvasEl, renderer) {
+    if (!stageEl || !canvasEl || !renderer) return () => {};
+    let dragMode = null;
+    let pointerId = null;
+    let lastX = 0;
+    let lastY = 0;
+    const onDown = (e) => {
+        if (e.target && e.target.closest && e.target.closest('button, select, input')) return;
+        if (e.button === 2 || e.button === 1 || (e.button === 0 && e.shiftKey)) dragMode = 'pan';
+        else if (e.button === 0) dragMode = 'orbit';
+        else return;
+        pointerId = e.pointerId;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
+        stageEl.classList.add('is-dragging');
+    };
+    const onMove = (e) => {
+        if (!dragMode || e.pointerId !== pointerId) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        if (dragMode === 'orbit') renderer.orbitBy(-dx * 0.65, dy * 0.55);
+        else renderer.panByCssPixels(dx, dy);
+    };
+    const onUp = (e) => {
+        if (!dragMode || e.pointerId !== pointerId) return;
+        dragMode = null;
+        pointerId = null;
+        try { canvasEl.releasePointerCapture(e.pointerId); } catch (_) {}
+        stageEl.classList.remove('is-dragging');
+    };
+    const onWheel = (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.14 : (1 / 1.14);
+        renderer.zoomByFactor(factor);
+    };
+    const onCtx = (e) => { e.preventDefault(); };
+    canvasEl.addEventListener('pointerdown', onDown);
+    canvasEl.addEventListener('pointermove', onMove);
+    canvasEl.addEventListener('pointerup', onUp);
+    canvasEl.addEventListener('pointercancel', onUp);
+    canvasEl.addEventListener('wheel', onWheel, { passive: false });
+    stageEl.addEventListener('contextmenu', onCtx);
+    return () => {
+        canvasEl.removeEventListener('pointerdown', onDown);
+        canvasEl.removeEventListener('pointermove', onMove);
+        canvasEl.removeEventListener('pointerup', onUp);
+        canvasEl.removeEventListener('pointercancel', onUp);
+        canvasEl.removeEventListener('wheel', onWheel);
+        stageEl.removeEventListener('contextmenu', onCtx);
+    };
+}
+
+/**
+ * Modal dialog to pick another `.vxl` (from context or disk), check one or more sections,
+ * inspect them in a live interactive 3D preview (isolated or overlaid onto the destination VXL),
+ * and import them with optional normal conversion and companion `.hva` synchronization.
+ */
+export async function showVxlImportSectionsDialog({
+    destEntryName = 'model.vxl',
+    destPrimaryPart = null,
+    destParsedMesh = null,
+    destHasPairedHva = false,
+    destHvaName = '',
+    defaultSyncHva = true,
+    selectedDestSectionIdx = -1,
+    candidateSources = [],
+    fallbackLocation = null,
+    partnerLocation = null,
+    profileDir = null,
+    normalTables = null,
+    paletteColorsRgb8 = null,
+    parsedVpl = null,
+    rendererPrefs = null,
+    aoMode = 'contact',
+    aoQuality = 'low'
+} = {}) {
+    const destNormalType = Number(destPrimaryPart && destPrimaryPart.normalType) === 2 ? 2 : 4;
+    const destSecList = (destPrimaryPart && Array.isArray(destPrimaryPart.sections)) ? destPrimaryPart.sections : [];
+    const validDestSel = selectedDestSectionIdx >= 0 && selectedDestSectionIdx < destSecList.length
+        ? selectedDestSectionIdx
+        : -1;
+    const sources = Array.isArray(candidateSources) ? candidateSources.slice() : [];
+    const bgMode = (rendererPrefs && _VXLD_BG_MODES.includes(rendererPrefs.bgMode)) ? rendererPrefs.bgMode : 'blue';
+
+    const buildSourceOptsHtml = (selectedIdx) => {
+        if (sources.length === 0) {
+            return `<option value="">${escapeHtml(t('vxl_imp_no_sources'))}</option>`;
+        }
+        return sources.map((s, idx) => (
+            `<option value="${idx}"${idx === selectedIdx ? ' selected' : ''}>${escapeHtml(s.label || s.name)}</option>`
+        )).join('');
+    };
+
+    const insertPosOpts = [
+        `<option value="append">${escapeHtml(t('vxl_imp_pos_append'))}</option>`,
+        ...(validDestSel >= 0 ? [
+            `<option value="after">${escapeHtml(t('vxl_imp_pos_after', {
+                name: destSecList[validDestSel].name || `#${validDestSel}`
+            }))}</option>`
+        ] : []),
+        `<option value="start">${escapeHtml(t('vxl_imp_pos_start'))}</option>`
+    ].join('');
+
+    const dialog = _dlgMountDialog({
+        title: t('vxl_imp_dlg_title', { name: destEntryName }),
+        maxWidth: '880px',
+        bodyHtml: `
+            <div class="vxl-imp-source-bar">
+                <label class="vxl-imp-src-label" for="vxldImpSource">${escapeHtml(t('vxl_imp_source_label'))}</label>
+                <select id="vxldImpSource" class="select-dark vxl-imp-src-select">${buildSourceOptsHtml(sources.length > 0 ? 0 : -1)}</select>
+                <button type="button" class="btn btn-cancel vxl-imp-browse-btn" id="vxldImpBrowse">${_vxldIcon('folder')}<span>${escapeHtml(t('vxl_imp_btn_browse'))}</span></button>
+            </div>
+            <div class="vxl-imp-grid">
+                <div class="vxl-imp-left">
+                    <div class="vxl-imp-meta-strip" id="vxldImpSrcMeta">${escapeHtml(t('vxl_imp_pick_hint'))}</div>
+                    <div class="vxl-imp-list-hdr">
+                        <span id="vxldImpSelCount">0 / 0</span>
+                        <div class="vxl-imp-list-btns">
+                            <button type="button" class="vxl-chip-btn" id="vxldImpSelAll">${escapeHtml(t('vxl_imp_btn_all'))}</button>
+                            <button type="button" class="vxl-chip-btn" id="vxldImpSelNone">${escapeHtml(t('vxl_imp_btn_none'))}</button>
+                        </div>
+                    </div>
+                    <div class="vxl-imp-sec-list" id="vxldImpSecList">
+                        <div class="vxl-imp-empty">${escapeHtml(t('vxl_imp_pick_hint'))}</div>
+                    </div>
+                    <div class="vxl-imp-options">
+                        <div class="vxl-imp-opt-row">
+                            <label for="vxldImpInsertPos">${escapeHtml(t('vxl_imp_insert_pos'))}</label>
+                            <select id="vxldImpInsertPos" class="select-dark">${insertPosOpts}</select>
+                        </div>
+                        <label class="vxl-imp-check-row is-warn" id="vxldImpNormWrap" hidden>
+                            <input type="checkbox" id="vxldImpConvNorm" checked>
+                            <span id="vxldImpNormLabel"></span>
+                        </label>
+                        <label class="vxl-imp-check-row" id="vxldImpHvaWrap"${destHasPairedHva ? '' : ' hidden'}>
+                            <input type="checkbox" id="vxldImpSyncHva"${defaultSyncHva ? ' checked' : ''}>
+                            <span id="vxldImpHvaLabel">${escapeHtml(t('vxl_sec_sync_hva', { name: destHvaName || '.hva' }))}</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="vxl-imp-right">
+                    <div class="vxl-imp-preview-bar">
+                        <div class="vxl-seg-group" role="group">
+                            <button type="button" class="vxl-seg-btn active" data-vxld-imp-mode="selected">${escapeHtml(t('vxl_imp_prev_selected'))}</button>
+                            <button type="button" class="vxl-seg-btn" data-vxld-imp-mode="combined">${escapeHtml(t('vxl_imp_prev_combined'))}</button>
+                        </div>
+                        <button type="button" class="vxl-toggle-pill active" id="vxldImpGhost" hidden data-tooltip="${escapeHtml(t('tt_vxl_imp_ghost'))}">${escapeHtml(t('vxl_imp_prev_ghost'))}</button>
+                        <div class="vxl-seg-group vxl-imp-cam-group" role="group">
+                            <button type="button" class="vxl-seg-btn" data-vxld-imp-cam="game">${escapeHtml(t('vxl_cam_game'))}</button>
+                            <button type="button" class="vxl-seg-btn" data-vxld-imp-cam="front">${escapeHtml(t('vxl_cam_front'))}</button>
+                            <button type="button" class="vxl-seg-btn" data-vxld-imp-cam="side">${escapeHtml(t('vxl_cam_side'))}</button>
+                            <button type="button" class="vxl-seg-btn" data-vxld-imp-cam="top">${escapeHtml(t('vxl_dlg_cam_top'))}</button>
+                            <button type="button" class="vxl-seg-btn" data-vxld-imp-cam="reset">${escapeHtml(t('vxl_dlg_cam_reset'))}</button>
+                        </div>
+                    </div>
+                    <div class="vxl-stage vxl-imp-stage bg-${escapeHtml(bgMode)}" id="vxldImpStage">
+                        <canvas class="vxl-stage-canvas" id="vxldImpCanvas"></canvas>
+                        <div class="vxl-imp-stage-overlay" id="vxldImpOverlay" hidden></div>
+                        <span class="vxl-stage-hint">${escapeHtml(t('vxl_stage_hint'))}</span>
+                    </div>
+                </div>
+            </div>
+            <div class="dialog-error-msg" id="vxldImpErr"></div>
+        `,
+        footerHtml: `
+            <button type="button" class="btn btn-cancel" id="dlgBtnCancel">${escapeHtml(t('dlg_btn_cancel'))}</button>
+            <button type="button" class="btn btn-accent" id="dlgBtnOk" disabled>${escapeHtml(t('vxl_imp_btn_import'))}</button>
+        `
+    });
+
+    let cleanupRef = null;
+    return _dlgRunModal(dialog, null, (finish) => {
+        const srcSel = dialog.querySelector('#vxldImpSource');
+        const browseBtn = dialog.querySelector('#vxldImpBrowse');
+        const metaEl = dialog.querySelector('#vxldImpSrcMeta');
+        const selCountEl = dialog.querySelector('#vxldImpSelCount');
+        const selAllBtn = dialog.querySelector('#vxldImpSelAll');
+        const selNoneBtn = dialog.querySelector('#vxldImpSelNone');
+        const secListEl = dialog.querySelector('#vxldImpSecList');
+        const insertPosSel = dialog.querySelector('#vxldImpInsertPos');
+        const normWrapEl = dialog.querySelector('#vxldImpNormWrap');
+        const convNormChk = dialog.querySelector('#vxldImpConvNorm');
+        const normLabelEl = dialog.querySelector('#vxldImpNormLabel');
+        const syncHvaChk = dialog.querySelector('#vxldImpSyncHva');
+        const hvaLabelEl = dialog.querySelector('#vxldImpHvaLabel');
+        const ghostBtn = dialog.querySelector('#vxldImpGhost');
+        const stageEl = dialog.querySelector('#vxldImpStage');
+        const canvasEl = dialog.querySelector('#vxldImpCanvas');
+        const overlayEl = dialog.querySelector('#vxldImpOverlay');
+        const errEl = dialog.querySelector('#vxldImpErr');
+        const btnOk = dialog.querySelector('#dlgBtnOk');
+        const btnCancel = dialog.querySelector('#dlgBtnCancel');
+
+        let previewMode = 'selected'; // 'selected' | 'combined'
+        let ghostDest = true;
+        let loadSeq = 0;
+        let disposed = false;
+        let activeSrcSessionId = null;
+        let activeSourceEntry = null;
+        let activeSrcAssembly = null;
+        let activeSrcPart = null;
+        let activeSrcMesh = null;
+        const checkedSet = new Set();
+
+        const pRenderer = createVxlRenderer(canvasEl, {
+            bgMode,
+            viewMode: 'color',
+            normalSource: (rendererPrefs && rendererPrefs.normalSource) || 'file',
+            useVpl: rendererPrefs ? !!rendererPrefs.useVpl : true,
+            showShadow: rendererPrefs ? !!rendererPrefs.showShadow : true,
+            showAxes: true,
+            showBbox: false,
+            isoGrid: (rendererPrefs && rendererPrefs.isoGrid) || 'off',
+            lightFrame: (rendererPrefs && rendererPrefs.lightFrame) || 'camera',
+            lightAz: rendererPrefs && Number.isFinite(Number(rendererPrefs.lightAz)) ? Number(rendererPrefs.lightAz) : 311,
+            lightEl: rendererPrefs && Number.isFinite(Number(rendererPrefs.lightEl)) ? Number(rendererPrefs.lightEl) : 21,
+            ambient: rendererPrefs && Number.isFinite(Number(rendererPrefs.ambient)) ? Number(rendererPrefs.ambient) : 35,
+            diffuse: rendererPrefs && Number.isFinite(Number(rendererPrefs.diffuse)) ? Number(rendererPrefs.diffuse) : 75,
+            specular: rendererPrefs && Number.isFinite(Number(rendererPrefs.specular)) ? Number(rendererPrefs.specular) : 25,
+            aoStrength: rendererPrefs && Number.isFinite(Number(rendererPrefs.aoStrength)) ? Number(rendererPrefs.aoStrength) : 40
+        });
+        if (normalTables) pRenderer.setNormalTables(normalTables);
+        if (paletteColorsRgb8) pRenderer.setPalette(paletteColorsRgb8, true);
+        if (parsedVpl) pRenderer.setVpl(parsedVpl, true);
+
+        const unbindOrbit = _vxldBindMiniOrbitStage(stageEl, canvasEl, pRenderer);
+        const ro = typeof ResizeObserver === 'function'
+            ? new ResizeObserver(() => { if (!disposed) pRenderer.resize(); })
+            : null;
+        if (ro && stageEl) ro.observe(stageEl);
+
+        const closeActiveSrcSession = () => {
+            if (!activeSrcSessionId) return;
+            const sid = activeSrcSessionId;
+            activeSrcSessionId = null;
+            api.closeVxlSession({ sessionId: sid }).catch(() => {});
+        };
+
+        const cleanupAndFinish = (val) => {
+            if (disposed) return;
+            disposed = true;
+            closeActiveSrcSession();
+            unbindOrbit();
+            if (ro) { try { ro.disconnect(); } catch (_) {} }
+            try { pRenderer.dispose(); } catch (_) {}
+            finish(val);
+        };
+        cleanupRef = cleanupAndFinish;
+
+        const setOverlay = (text) => {
+            if (!overlayEl) return;
+            if (text) {
+                overlayEl.textContent = text;
+                overlayEl.hidden = false;
+            } else {
+                overlayEl.hidden = true;
+            }
+        };
+
+        const applyPreviewScene = (resetCam = false) => {
+            if (disposed) return;
+            const hasDest = !!(destPrimaryPart && destParsedMesh);
+            const hasSrc = !!(activeSrcPart && activeSrcMesh);
+            if (!hasSrc) {
+                pRenderer.setAssembly({ parts: [] });
+                pRenderer.render();
+                return;
+            }
+
+            const parts = [];
+            let destIdx = -1;
+            let srcIdx = -1;
+            if (hasDest) {
+                destIdx = parts.length;
+                parts.push(Object.assign({}, destPrimaryPart, { role: 'body', defaultVisible: previewMode === 'combined' }));
+            }
+            srcIdx = parts.length;
+            parts.push(Object.assign({}, activeSrcPart, { role: 'other', defaultVisible: true }));
+
+            const wbMin = (activeSrcAssembly && activeSrcAssembly.worstBoundsMin) || [-12, -12, 0];
+            const wbMax = (activeSrcAssembly && activeSrcAssembly.worstBoundsMax) || [12, 12, 12];
+            const wbCtr = (activeSrcAssembly && activeSrcAssembly.worstCenter) || [0, 0, 6];
+            const wbRad = (activeSrcAssembly && activeSrcAssembly.worstRadius) || 16;
+
+            pRenderer.setAssembly({
+                parts,
+                worstBoundsMin: wbMin,
+                worstBoundsMax: wbMax,
+                worstCenter: wbCtr,
+                worstRadius: wbRad
+            });
+            if (destIdx >= 0) {
+                pRenderer.setPartMesh(destIdx, destParsedMesh, true);
+                pRenderer.setPartVisible(destIdx, previewMode === 'combined');
+                pRenderer.setPartOpacityMode(destIdx, (previewMode === 'combined' && ghostDest) ? 'half' : 'opaque', true);
+            }
+            pRenderer.setPartMesh(srcIdx, activeSrcMesh, true);
+            pRenderer.setPartVisible(srcIdx, true);
+
+            const secCount = Array.isArray(activeSrcPart.sections) ? activeSrcPart.sections.length : 0;
+            for (let i = 0; i < secCount; i++) {
+                pRenderer.setSectionVisible(srcIdx, i, checkedSet.has(i));
+            }
+
+            // Re-frame camera bounds tightly around visible geometry
+            const targets = [];
+            if (previewMode === 'combined' && destIdx >= 0 && Array.isArray(destPrimaryPart.sections)) {
+                destPrimaryPart.sections.forEach((_, si) => targets.push({ partIndex: destIdx, secIndex: si }));
+            }
+            checkedSet.forEach((si) => targets.push({ partIndex: srcIdx, secIndex: si }));
+            if (targets.length > 0 && typeof pRenderer.getOccupiedWorldBounds === 'function') {
+                const wb = pRenderer.getOccupiedWorldBounds(targets, { useOriginal: true });
+                if (wb && wb.min && wb.max) {
+                    const ctr = [
+                        (wb.min[0] + wb.max[0]) * 0.5,
+                        (wb.min[1] + wb.max[1]) * 0.5,
+                        (wb.min[2] + wb.max[2]) * 0.5
+                    ];
+                    const rad = Math.max(4, Math.hypot(wb.max[0] - wb.min[0], wb.max[1] - wb.min[1], wb.max[2] - wb.min[2]) * 0.55);
+                    pRenderer.setBounds(wb.min, wb.max, ctr, rad);
+                }
+            }
+            if (resetCam) pRenderer.resetCamera('game');
+            else pRenderer.render();
+
+            if (checkedSet.size === 0) setOverlay(t('vxl_imp_none_checked'));
+            else setOverlay('');
+        };
+
+        const syncSelectionUi = (reframe = false) => {
+            const total = (activeSrcPart && Array.isArray(activeSrcPart.sections)) ? activeSrcPart.sections.length : 0;
+            if (selCountEl) selCountEl.textContent = t('vxl_imp_sel_count', { selected: checkedSet.size, total });
+            const maxAllowed = 256 - destSecList.length;
+            if (checkedSet.size > maxAllowed) {
+                errEl.textContent = t('vxl_imp_err_limit', { max: 256, avail: Math.max(0, maxAllowed) });
+                btnOk.disabled = true;
+            } else {
+                errEl.textContent = '';
+                btnOk.disabled = !(activeSourceEntry && checkedSet.size > 0);
+            }
+            if (ghostBtn) ghostBtn.hidden = previewMode !== 'combined';
+            applyPreviewScene(reframe);
+        };
+
+        const renderSectionChecklist = () => {
+            if (!secListEl) return;
+            const secs = (activeSrcPart && Array.isArray(activeSrcPart.sections)) ? activeSrcPart.sections : [];
+            if (secs.length === 0) {
+                secListEl.innerHTML = `<div class="vxl-imp-empty">${escapeHtml(t('vxl_imp_pick_hint'))}</div>`;
+                return;
+            }
+            const hvaMap = (activeSrcPart.hva && Array.isArray(activeSrcPart.hva.sectionMapping))
+                ? activeSrcPart.hva.sectionMapping
+                : [];
+            secListEl.innerHTML = secs.map((sec, idx) => {
+                const dotCol = _VXLD_SECTION_DOT_COLORS[idx % _VXLD_SECTION_DOT_COLORS.length];
+                const sz = Array.isArray(sec.size) ? sec.size : [0, 0, 0];
+                const pair = hvaMap.find((p) => p && Number(p.vxlSectionIndex) === idx);
+                const hasTrack = !!(pair && pair.hvaSectionIndex !== null && pair.hvaSectionIndex !== undefined);
+                const checked = checkedSet.has(idx);
+                return `
+                    <label class="vxl-imp-sec-row${checked ? ' is-checked' : ''}">
+                        <input type="checkbox" data-vxld-imp-chk="${idx}"${checked ? ' checked' : ''}>
+                        <span class="vxl-section-dot" style="background:${dotCol};"></span>
+                        <span class="vxl-imp-sec-name">${escapeHtml(sec.name || `#${idx}`)}</span>
+                        <span class="vxl-imp-sec-dims">${sz[0]}×${sz[1]}×${sz[2]}</span>
+                        <span class="vxl-imp-sec-vox">${Number(sec.voxelCount || 0)}v</span>
+                        ${hasTrack ? '<span class="vxl-imp-hva-pill">HVA</span>' : ''}
+                    </label>
+                `;
+            }).join('');
+
+            secListEl.querySelectorAll('[data-vxld-imp-chk]').forEach((chk) => {
+                chk.addEventListener('change', () => {
+                    const idx = Number(chk.getAttribute('data-vxld-imp-chk'));
+                    if (chk.checked) checkedSet.add(idx);
+                    else checkedSet.delete(idx);
+                    const row = chk.closest('.vxl-imp-sec-row');
+                    if (row) row.classList.toggle('is-checked', chk.checked);
+                    syncSelectionUi(false);
+                });
+            });
+        };
+
+        const loadSourceIndex = async (srcIndex) => {
+            const seq = ++loadSeq;
+            const entry = sources[srcIndex] || null;
+            closeActiveSrcSession();
+            activeSourceEntry = entry;
+            activeSrcAssembly = null;
+            activeSrcPart = null;
+            activeSrcMesh = null;
+            checkedSet.clear();
+            errEl.textContent = '';
+
+            if (!entry || !entry.target) {
+                if (metaEl) metaEl.textContent = t('vxl_imp_pick_hint');
+                renderSectionChecklist();
+                syncSelectionUi(false);
+                return;
+            }
+
+            setOverlay(t('vxl_loading'));
+            if (metaEl) metaEl.textContent = t('vxl_loading');
+            if (secListEl) secListEl.innerHTML = `<div class="vxl-imp-empty">${escapeHtml(t('vxl_loading'))}</div>`;
+            btnOk.disabled = true;
+
+            try {
+                const srcLoc = entry.location || _vxldImpLocationFromTarget(entry.target, fallbackLocation);
+                const asm = await api.inspectVxlAssembly({
+                    target: entry.target,
+                    location: srcLoc,
+                    partnerLocation,
+                    profileDir,
+                    includeParentBody: false,
+                    aoMode,
+                    aoQuality
+                });
+                if (disposed || seq !== loadSeq) {
+                    if (asm && asm.sessionId) api.closeVxlSession({ sessionId: asm.sessionId }).catch(() => {});
+                    return;
+                }
+                const sid = asm && asm.sessionId ? String(asm.sessionId) : null;
+                const p0 = (asm && Array.isArray(asm.parts) && asm.parts[0]) ? asm.parts[0] : null;
+                if (!sid || !p0) {
+                    if (sid) api.closeVxlSession({ sessionId: sid }).catch(() => {});
+                    throw new Error(t('vxl_load_error'));
+                }
+                activeSrcSessionId = sid;
+                const buf = await api.getVxlPartMesh({ sessionId: sid, partIndex: 0, aoMode, aoQuality });
+                if (disposed || seq !== loadSeq) {
+                    closeActiveSrcSession();
+                    return;
+                }
+                activeSrcAssembly = asm;
+                activeSrcPart = p0;
+                activeSrcMesh = vxlParsePartMeshBinary(buf);
+
+                const secs = Array.isArray(p0.sections) ? p0.sections : [];
+                for (let i = 0; i < secs.length; i++) checkedSet.add(i);
+
+                const srcNorm = Number(p0.normalType) === 2 ? 2 : 4;
+                const normTag = srcNorm === 2 ? 'TS (36)' : 'RA2/YR (244)';
+                const hvaInfo = p0.hva
+                    ? `${p0.hva.name} (${p0.hva.numFrames}f)`
+                    : t('vxl_imp_no_hva');
+                if (metaEl) {
+                    metaEl.innerHTML = `
+                        <strong>${escapeHtml(entry.name || p0.name)}</strong>
+                        <span class="vxl-imp-meta-pill">${escapeHtml(normTag)}</span>
+                        <span class="vxl-imp-meta-pill">${escapeHtml(hvaInfo)}</span>
+                    `;
+                }
+                if (normWrapEl && normLabelEl) {
+                    const mismatch = srcNorm !== destNormalType;
+                    normWrapEl.hidden = !mismatch;
+                    if (mismatch) {
+                        const fromLbl = srcNorm === 2 ? 'TS (36)' : 'RA2/YR (244)';
+                        const toLbl = destNormalType === 2 ? 'TS (36)' : 'RA2/YR (244)';
+                        normLabelEl.textContent = t('vxl_imp_convert_normals', { from: fromLbl, to: toLbl });
+                        if (convNormChk) convNormChk.checked = true;
+                    }
+                }
+                if (hvaLabelEl && destHasPairedHva) {
+                    hvaLabelEl.textContent = p0.hva
+                        ? t('vxl_imp_sync_hva_with_tracks', { name: destHvaName || '.hva', srcHva: p0.hva.name })
+                        : t('vxl_sec_sync_hva', { name: destHvaName || '.hva' });
+                }
+
+                renderSectionChecklist();
+                syncSelectionUi(true);
+            } catch (err) {
+                if (disposed || seq !== loadSeq) return;
+                setOverlay('');
+                errEl.textContent = err && err.message ? err.message : t('vxl_load_error');
+                if (secListEl) secListEl.innerHTML = `<div class="vxl-imp-empty">${escapeHtml(errEl.textContent)}</div>`;
+                btnOk.disabled = true;
+            }
+        };
+
+        if (srcSel) {
+            srcSel.addEventListener('change', () => {
+                const idx = Number(srcSel.value);
+                if (Number.isInteger(idx) && idx >= 0 && idx < sources.length) {
+                    loadSourceIndex(idx);
+                }
+            });
+        }
+        if (browseBtn) {
+            browseBtn.addEventListener('click', async () => {
+                try {
+                    const picked = await api.pickVxlCompanionFile({ kind: 'vxl' });
+                    if (!picked || disposed) return;
+                    const name = picked.entryName || String(picked.path || '').split(/[\\/]/).pop() || 'external.vxl';
+                    const key = _vxldImpTargetKey(picked);
+                    let idx = sources.findIndex((s) => _vxldImpTargetKey(s.target) === key);
+                    if (idx < 0) {
+                        sources.unshift({
+                            name,
+                            originLabel: t('vxl_imp_origin_external'),
+                            label: `${name} (${t('vxl_imp_origin_external')})`,
+                            target: picked,
+                            location: _vxldImpLocationFromTarget(picked, fallbackLocation)
+                        });
+                        idx = 0;
+                    }
+                    if (srcSel) srcSel.innerHTML = buildSourceOptsHtml(idx);
+                    loadSourceIndex(idx);
+                } catch (err) {
+                    showNotification(err && err.message ? err.message : t('vxl_load_error'), 'error', 4000);
+                }
+            });
+        }
+        if (selAllBtn) {
+            selAllBtn.addEventListener('click', () => {
+                const secs = (activeSrcPart && Array.isArray(activeSrcPart.sections)) ? activeSrcPart.sections : [];
+                checkedSet.clear();
+                for (let i = 0; i < secs.length; i++) checkedSet.add(i);
+                renderSectionChecklist();
+                syncSelectionUi(false);
+            });
+        }
+        if (selNoneBtn) {
+            selNoneBtn.addEventListener('click', () => {
+                checkedSet.clear();
+                renderSectionChecklist();
+                syncSelectionUi(false);
+            });
+        }
+
+        dialog.querySelectorAll('[data-vxld-imp-mode]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-vxld-imp-mode') === 'combined' ? 'combined' : 'selected';
+                if (mode === previewMode) return;
+                previewMode = mode;
+                dialog.querySelectorAll('[data-vxld-imp-mode]').forEach((b) => {
+                    b.classList.toggle('active', b.getAttribute('data-vxld-imp-mode') === previewMode);
+                });
+                syncSelectionUi(true);
+            });
+        });
+        if (ghostBtn) {
+            ghostBtn.addEventListener('click', () => {
+                ghostDest = !ghostDest;
+                ghostBtn.classList.toggle('active', ghostDest);
+                applyPreviewScene(false);
+            });
+        }
+        dialog.querySelectorAll('[data-vxld-imp-cam]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                pRenderer.resetCamera(btn.getAttribute('data-vxld-imp-cam') || 'game');
+            });
+        });
+
+        btnCancel.addEventListener('click', () => cleanupAndFinish(null));
+        btnOk.addEventListener('click', () => {
+            if (!activeSourceEntry || !activeSrcPart || checkedSet.size === 0) return;
+            const sectionIndices = Array.from(checkedSet).sort((a, b) => a - b);
+            const posMode = insertPosSel ? insertPosSel.value : 'append';
+            let insertAt = null;
+            if (posMode === 'start') insertAt = 0;
+            else if (posMode === 'after' && validDestSel >= 0) insertAt = validDestSel + 1;
+            cleanupAndFinish({
+                sourceTarget: activeSourceEntry.target,
+                sourceHvaTarget: (activeSrcPart.hva && activeSrcPart.hva.target) ? activeSrcPart.hva.target : null,
+                sourceName: activeSourceEntry.name || activeSrcPart.name,
+                sectionIndices,
+                insertAt,
+                convertNormals: !!(convNormChk && !normWrapEl.hidden && convNormChk.checked),
+                syncHva: !!(destHasPairedHva && syncHvaChk && syncHvaChk.checked)
+            });
+        });
+
+        refreshTooltips(dialog);
+        if (sources.length > 0) {
+            loadSourceIndex(0);
+        } else {
+            pRenderer.resize();
+            pRenderer.render();
+        }
+    }, {
+        beforeCancel: (fin) => {
+            if (typeof cleanupRef === 'function') cleanupRef(null);
+            else fin(null);
+        }
     });
 }

@@ -13,6 +13,7 @@ import {
 } from '../core/constants.js';
 import { api } from '../core/native_bridge.js';
 import { t, getCurrentLanguage } from '../i18n/index.js';
+import { getActionTooltip, getPalettePillTooltip } from '../core/hotkeys.js';
 import {
     state,
     cloneLocation,
@@ -2322,14 +2323,14 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
                 <div class="shp-viewer-toolbar">
                     <div class="shp-viewer-toolbar-row shp-viewer-top-row">
                         <div class="palette-pill-bar">
-                            <button type="button" class="media-btn media-btn-icon" data-shp-pal-prev data-tooltip="${escapeHtml(t('mv_btn_pal_prev_tip'))}">◀</button>
-                            <button type="button" class="palette-pill" data-shp-pal-btn data-tooltip="${escapeHtml(t('tt_shp_palette'))}">
+                            <button type="button" class="media-btn media-btn-icon" data-shp-pal-prev data-hk-tip-action="palette-prev" data-hk-tip-key="mv_btn_pal_prev_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_prev_tip', 'palette-prev'))}">◀</button>
+                            <button type="button" class="palette-pill" data-shp-pal-btn data-hk-pal-pill data-hk-pal-fallback="tt_shp_palette" data-hk-pal-path="" data-tooltip="${escapeHtml(getPalettePillTooltip({ defaultTipKey: 'tt_shp_palette' }))}">
                                 <span class="palette-strip-mini" data-shp-pal-strip></span>
                                 <span class="palette-pill-name" data-shp-pal-label>${escapeHtml(palNameText)}</span>
                                 <span class="palette-pill-tag" data-shp-pal-tag hidden></span>
                                 <span aria-hidden="true">▾</span>
                             </button>
-                            <button type="button" class="media-btn media-btn-icon" data-shp-pal-next data-tooltip="${escapeHtml(t('mv_btn_pal_next_tip'))}">▶</button>
+                            <button type="button" class="media-btn media-btn-icon" data-shp-pal-next data-hk-tip-action="palette-next" data-hk-tip-key="mv_btn_pal_next_tip" data-tooltip="${escapeHtml(getActionTooltip('mv_btn_pal_next_tip', 'palette-next'))}">▶</button>
                             <button type="button" class="palette-pin-btn" data-shp-pal-pin data-tooltip="${escapeHtml(t('mv_btn_pin_tip'))}">${ICONS.pin}</button>
                         </div>
                         <div class="shp-viewer-badges">
@@ -2683,11 +2684,11 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
             }
         }
         if (palBtn) {
+            const palPath = shownPal ? (shownPal.fullPathTooltip || shownPal.name || '') : '';
+            palBtn.setAttribute('data-hk-pal-path', palPath);
             palBtn.setAttribute(
                 'data-tooltip',
-                shownPal
-                    ? t('mv_pill_active_tip', { path: shownPal.fullPathTooltip || shownPal.name })
-                    : t('tt_shp_palette')
+                getPalettePillTooltip({ path: palPath, defaultTipKey: 'tt_shp_palette' })
             );
         }
         if (palPinBtn) {

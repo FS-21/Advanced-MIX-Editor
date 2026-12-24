@@ -260,6 +260,10 @@ fn main() {
             commands::fs::cancel_all_background_jobs,
             commands::fs::set_active_tasks_flag,
             commands::fs::confirm_abort_and_exit_app,
+            commands::fs::write_os_file_clipboard,
+            commands::fs::read_os_file_clipboard,
+            commands::fs::probe_os_file_clipboard,
+            commands::fs::clear_os_file_clipboard_if_seq,
             // MIX archive mutations, unified transfer & swap recovery (10)
             commands::mix::create_mix,
             commands::mix::update_mix_options,
@@ -363,7 +367,7 @@ fn main() {
             commands::shp::shp_pick_external_images,
             commands::shp::shp_session_undo,
             commands::shp::shp_session_redo,
-            // VXL / HVA / VPL 3D viewer, inspector, capture, exporter & editors (20)
+            // VXL / HVA / VPL 3D viewer, inspector, capture, exporter & editors (24)
             commands::vxl::inspect_vxl_assembly,
             commands::vxl::close_vxl_session,
             commands::vxl::get_vxl_part_mesh,
@@ -381,6 +385,10 @@ fn main() {
             commands::vxl::cancel_vxl_capture,
             commands::vxl::export_vxl_geometry,
             commands::vxl::export_hva_data,
+            commands::vxl::vxl_clipboard_copy,
+            commands::vxl::vxl_clipboard_info,
+            commands::vxl::vxl_clipboard_clear,
+            commands::vxl::lookup_vxl_turret_offset,
             commands::vxl::edit_vxl_file,
             commands::vxl::edit_hva_file,
             commands::vxl::audit_vxl_batch,

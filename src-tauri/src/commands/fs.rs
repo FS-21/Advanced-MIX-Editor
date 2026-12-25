@@ -2,18 +2,25 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+#[cfg(target_os = "windows")]
+use tauri::Manager;
+use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::error::{AmeError, AmeResult};
 use crate::fs_ops::{self, detect_disk_is_mix, list_windows_drives, TransferItem};
 use crate::mix::bag::list_bag;
-use crate::mix::reader::{list_mix, read_mix_entry_slice_info};
+use crate::mix::reader::list_mix;
+#[cfg(target_os = "windows")]
+use crate::mix::reader::read_mix_entry_slice_info;
 use crate::mix::writer::available_disk_space;
-use crate::mix::{BagMeta, ConflictPolicy, ListEntry, Location, MixMeta};
+#[cfg(target_os = "windows")]
+use crate::mix::ConflictPolicy;
+use crate::mix::{BagMeta, ListEntry, Location, MixMeta};
 use crate::state::{
     canonical_clean_path, location_root_key, normalize_root_key, strip_verbatim_prefix, AppState,
 };
@@ -743,11 +750,17 @@ fn build_dropfiles_wide_multi(paths: &[PathBuf]) -> Vec<u8> {
                 .collect()
         };
         #[cfg(not(target_os = "windows"))]
-        let units: Vec<u16> = clean
-            .to_string_lossy()
-            .encode_utf16()
-            .filter(|&u| u != 0)
-            .collect();
+        let units: Vec<u16> = {
+            let raw = clean.to_string_lossy();
+            let normalized = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+                std::borrow::Cow::Owned(format!(r"\\{}", rest))
+            } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+                std::borrow::Cow::Borrowed(rest)
+            } else {
+                raw
+            };
+            normalized.encode_utf16().filter(|&u| u != 0).collect()
+        };
 
         if !units.is_empty() {
             total_units = total_units.saturating_add(units.len() + 1);

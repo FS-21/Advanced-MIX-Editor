@@ -33,6 +33,7 @@ pub enum AmeError {
     },
     #[error("Archive was modified externally or in another tab. Reload before applying changes.")]
     StaleGeneration,
+    #[allow(dead_code)]
     #[error("Cut is only allowed between disk folders (neither source nor destination may be a MIX archive).")]
     CutNotAllowedForMix,
     #[allow(dead_code)]

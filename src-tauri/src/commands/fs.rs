@@ -109,7 +109,7 @@ fn resolve_default_dir(drives: &[String]) -> String {
 pub fn get_initial_paths() -> InitialPathsResponse {
     let drives = list_windows_drives();
     let default_dir = resolve_default_dir(&drives);
-    let cli_args = env::args().skip(1).collect();
+    let cli_args = crate::commands::updater::filter_internal_cli_args(env::args().skip(1));
     InitialPathsResponse {
         default_dir,
         drives,
@@ -607,7 +607,7 @@ pub fn show_main_window(window: WebviewWindow, app: AppHandle) {
     crate::commands::windows::reveal_app_window(&app, window.label());
 }
 
-fn save_tracked_window_geometry(state: &AppState) {
+pub(crate) fn save_tracked_window_geometry(state: &AppState) {
     let geom = state
         .window_geometry
         .lock()

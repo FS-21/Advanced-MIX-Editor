@@ -184,6 +184,8 @@ fn restore_and_bind_main_window(app: &tauri::App, saved_window: Option<WindowGeo
 }
 
 fn main() {
+    commands::updater::handle_startup_relaunch_and_cleanup();
+
     #[cfg(target_os = "windows")]
     {
         // Force Chromium/WebView2 engine to render in pure sRGB color space without monitor ICC distortion,
@@ -196,7 +198,8 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            let cli_args: Vec<String> = args.into_iter().skip(1).collect();
+            let cli_args: Vec<String> =
+                commands::updater::filter_internal_cli_args(args.into_iter().skip(1));
             let mode = config::load_config().prefs.single_instance_mode;
             if mode.eq_ignore_ascii_case("window") {
                 let bootstrap = commands::windows::WindowBootstrap {
@@ -264,6 +267,10 @@ fn main() {
             commands::fs::read_os_file_clipboard,
             commands::fs::probe_os_file_clipboard,
             commands::fs::clear_os_file_clipboard_if_seq,
+            // Cross-platform self-updater (3)
+            commands::updater::get_self_update_capability,
+            commands::updater::start_self_update,
+            commands::updater::cancel_self_update,
             // MIX archive mutations, unified transfer & swap recovery (10)
             commands::mix::create_mix,
             commands::mix::update_mix_options,

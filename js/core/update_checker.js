@@ -11,7 +11,7 @@ import {
     GITHUB_RELEASES_URL,
     ICONS
 } from './constants.js';
-import { api, isNativeApp } from './native_bridge.js';
+import { api, isNativeApp, listenEvent } from './native_bridge.js';
 import { state, savePersistedState, formatBytes } from './state.js';
 import { escapeHtml, showNotification } from './ui.js';
 import { t } from '../i18n/index.js';
@@ -155,16 +155,25 @@ function _updDetectPlatform() {
     return 'windows';
 }
 
-function _updSelectPlatformAsset(assets) {
-    if (!Array.isArray(assets) || assets.length === 0) return null;
+function _updNormalizeReleaseAssets(assets) {
+    if (!Array.isArray(assets) || assets.length === 0) return [];
+    return assets
+        .filter((item) => (
+            item
+            && typeof item.name === 'string'
+            && item.name.trim().length > 0
+            && typeof item.browser_download_url === 'string'
+            && /^https:\/\//i.test(item.browser_download_url.trim())
+        ))
+        .map((item) => ({
+            name: item.name.trim(),
+            size: Number.isFinite(Number(item.size)) ? Number(item.size) : 0,
+            downloadUrl: item.browser_download_url.trim()
+        }));
+}
 
-    const valid = assets.filter((item) => (
-        item
-        && typeof item.name === 'string'
-        && item.name.trim().length > 0
-        && typeof item.browser_download_url === 'string'
-        && /^https:\/\//i.test(item.browser_download_url.trim())
-    ));
+function _updSelectPlatformAsset(assets) {
+    const valid = _updNormalizeReleaseAssets(assets);
     if (valid.length === 0) return null;
 
     const platform = _updDetectPlatform();
@@ -175,17 +184,40 @@ function _updSelectPlatformAsset(assets) {
             : [/\.appimage$/i, /\.deb$/i, /\.rpm$/i, /\.tar\.gz$/i]);
 
     for (let i = 0; i < patterns.length; i++) {
-        const match = valid.find((item) => patterns[i].test(item.name.trim()));
+        const match = valid.find((item) => patterns[i].test(item.name));
         if (match) {
-            return {
-                name: match.name.trim(),
-                size: Number.isFinite(Number(match.size)) ? Number(match.size) : 0,
-                downloadUrl: match.browser_download_url.trim()
-            };
+            return match;
         }
     }
 
     return null;
+}
+
+function _updSelectSelfUpdateAsset(validAssets, installKind) {
+    if (!Array.isArray(validAssets) || validAssets.length === 0) return null;
+    if (installKind === 'windows_portable') {
+        return validAssets.find((a) => /^advanced-mix-editor\.zip$/i.test(a.name))
+            || validAssets.find((a) => /\.zip$/i.test(a.name))
+            || validAssets.find((a) => /\.exe$/i.test(a.name))
+            || null;
+    }
+    if (installKind === 'linux_appimage') {
+        return validAssets.find((a) => /\.appimage$/i.test(a.name)) || null;
+    }
+    if (installKind === 'macos_app') {
+        return validAssets.find((a) => /\.app\.tar\.gz$/i.test(a.name)) || null;
+    }
+    return null;
+}
+
+function _updSelectChecksumsAsset(validAssets, platform) {
+    if (!Array.isArray(validAssets) || validAssets.length === 0) return null;
+    if (platform === 'macos') {
+        return validAssets.find((a) => /^sha256sums-macos\.txt$/i.test(a.name))
+            || validAssets.find((a) => /^sha256sums\.txt$/i.test(a.name))
+            || null;
+    }
+    return validAssets.find((a) => /^sha256sums\.txt$/i.test(a.name)) || null;
 }
 
 function _updFormatPublishedDate(isoString) {
@@ -378,6 +410,7 @@ async function _updFetchLatestRelease() {
             ? data.html_url.trim()
             : GITHUB_RELEASES_URL;
 
+        const validAssets = _updNormalizeReleaseAssets(data.assets);
         return {
             status: 'ok',
             release: {
@@ -387,7 +420,8 @@ async function _updFetchLatestRelease() {
                 body: typeof data.body === 'string' ? data.body : '',
                 htmlUrl,
                 publishedAt: typeof data.published_at === 'string' ? data.published_at : '',
-                asset: _updSelectPlatformAsset(data.assets)
+                asset: _updSelectPlatformAsset(data.assets),
+                assets: validAssets
             }
         };
     } catch (_) {
@@ -399,9 +433,56 @@ async function _updFetchLatestRelease() {
     }
 }
 
-export function showUpdateAvailableDialog(release) {
-    if (!release || _updDialogOpen) return Promise.resolve('dismissed');
+function _updCapabilityHintText(cap) {
+    if (!cap || cap.supported) return '';
+    if (cap.reason === 'notWritable') return t('upd_hint_not_writable');
+    if (cap.reason === 'readOnlyVolume') return t('upd_hint_readonly_vol');
+    if (cap.reason === 'systemPackage') return t('upd_hint_system_pkg');
+    return '';
+}
+
+function _updFormatPhaseText(ev) {
+    const phase = String((ev && ev.phase) || '');
+    const done = Number((ev && ev.downloadedBytes) || 0);
+    const total = Number((ev && ev.totalBytes) || 0);
+    const pct = Number((ev && ev.percent) || 0);
+
+    if (phase === 'downloading_checksum') {
+        return { label: t('upd_phase_checksum'), meta: '', indeterminate: true, pct: 0 };
+    }
+    if (phase === 'downloading') {
+        const meta = total > 0
+            ? `${formatBytes(done)} / ${formatBytes(total)} · ${pct}%`
+            : (done > 0 ? formatBytes(done) : '');
+        return { label: t('upd_phase_downloading'), meta, indeterminate: total <= 0, pct };
+    }
+    if (phase === 'verifying') {
+        return { label: t('upd_phase_verifying'), meta: 'SHA-256', indeterminate: true, pct: 100 };
+    }
+    if (phase === 'extracting') {
+        return { label: t('upd_phase_extracting'), meta: '', indeterminate: true, pct: 100 };
+    }
+    if (phase === 'applying') {
+        return { label: t('upd_phase_applying'), meta: '', indeterminate: true, pct: 100 };
+    }
+    if (phase === 'relaunching') {
+        return { label: t('upd_phase_relaunching'), meta: '100%', indeterminate: false, pct: 100 };
+    }
+    return { label: t('upd_phase_downloading'), meta: '', indeterminate: true, pct: 0 };
+}
+
+export async function showUpdateAvailableDialog(release) {
+    if (!release || _updDialogOpen) return 'dismissed';
     _updDialogOpen = true;
+
+    let cap = null;
+    if (isNativeApp() && api && typeof api.get_self_update_capability === 'function') {
+        try {
+            cap = await api.get_self_update_capability();
+        } catch (_) {
+            cap = null;
+        }
+    }
 
     const currentTag = _updFormatDisplayTag(APP_VERSION);
     const remoteTag = release.displayVersion || _updFormatDisplayTag(release.tagName);
@@ -410,18 +491,43 @@ export function showUpdateAvailableDialog(release) {
         ? `<span class="upd-published-date">${escapeHtml(t('upd_published_on', { date: publishedStr }))}</span>`
         : '';
 
+    const releaseAssets = Array.isArray(release.assets) ? release.assets : [];
     const asset = release.asset;
+    const selfUpdateAsset = (cap && cap.supported)
+        ? _updSelectSelfUpdateAsset(releaseAssets, cap.installKind)
+        : null;
+    const checksumsAsset = (cap && cap.supported)
+        ? _updSelectChecksumsAsset(releaseAssets, cap.platform)
+        : null;
+    const canSelfUpdate = !!(cap && cap.supported && selfUpdateAsset && checksumsAsset);
+
     const downloadLabel = asset
         ? (asset.size > 0
             ? t('upd_btn_download_asset_size', { name: asset.name, size: formatBytes(asset.size) })
             : t('upd_btn_download_asset', { name: asset.name }))
         : '';
 
-    const downloadBtnHtml = asset
-        ? `<button type="button" class="btn btn-accent" id="dlgUpdBtnDownload"><span class="upd-btn-icon">${ICONS.download}</span><span>${escapeHtml(downloadLabel)}</span></button>`
+    const selfUpdateLabel = canSelfUpdate
+        ? (selfUpdateAsset.size > 0
+            ? t('upd_btn_update_now_size', { size: formatBytes(selfUpdateAsset.size) })
+            : t('upd_btn_update_now'))
         : '';
 
-    const githubBtnClass = asset ? 'btn btn-primary' : 'btn btn-accent';
+    const primaryActionHtml = canSelfUpdate
+        ? `<button type="button" class="btn btn-accent" id="dlgUpdBtnSelfUpdate"><span class="upd-btn-icon">${ICONS.refresh}</span><span id="dlgUpdBtnSelfUpdateText">${escapeHtml(selfUpdateLabel)}</span></button>`
+        : (asset
+            ? `<button type="button" class="btn btn-accent" id="dlgUpdBtnDownload"><span class="upd-btn-icon">${ICONS.download}</span><span>${escapeHtml(downloadLabel)}</span></button>`
+            : '');
+
+    const fallbackDownloadBtnHtml = (canSelfUpdate && asset)
+        ? `<button type="button" class="btn btn-primary hidden" id="dlgUpdBtnFallbackDownload"><span class="upd-btn-icon">${ICONS.download}</span><span>${escapeHtml(downloadLabel)}</span></button>`
+        : '';
+
+    const githubBtnClass = (canSelfUpdate || asset) ? 'btn btn-primary' : 'btn btn-accent';
+    const capHintText = !canSelfUpdate ? _updCapabilityHintText(cap) : '';
+    const capHintHtml = capHintText
+        ? `<div class="upd-cap-hint">${escapeHtml(capHintText)}</div>`
+        : '';
 
     const dialog = _dlgMountDialog({
         title: t('upd_modal_title'),
@@ -437,21 +543,46 @@ export function showUpdateAvailableDialog(release) {
                     ${publishedHtml}
                 </div>
                 <div class="upd-release-title">${escapeHtml(release.name || `${APP_NAME} ${remoteTag}`)}</div>
+                ${capHintHtml}
             </div>
             <div class="upd-notes-section">
                 <div class="upd-notes-label">${escapeHtml(t('upd_release_notes_label'))}</div>
                 <div class="upd-notes-box">${_updFormatReleaseNotesHtml(release.body)}</div>
             </div>
+            <div class="upd-progress-wrap hidden" id="dlgUpdProgressWrap">
+                <div class="upd-progress-header">
+                    <span class="upd-progress-label" id="dlgUpdProgressLabel"></span>
+                    <span class="upd-progress-meta" id="dlgUpdProgressMeta"></span>
+                </div>
+                <div class="upd-progress-track">
+                    <div class="upd-progress-fill" id="dlgUpdProgressFill"></div>
+                </div>
+            </div>
+            <div class="upd-error-box hidden" id="dlgUpdErrorBox"></div>
         `,
         footerHtml: `
             <button type="button" class="btn btn-sm btn-cancel dialog-footer-spacer" id="dlgUpdBtnSkip">${escapeHtml(t('upd_btn_skip_version'))}</button>
             <div class="upd-footer-actions">
                 <button type="button" class="btn btn-cancel" id="dlgUpdBtnLater">${escapeHtml(t('upd_btn_remind_later'))}</button>
                 <button type="button" class="${githubBtnClass}" id="dlgUpdBtnGitHub"><span class="upd-btn-icon">${ICONS.external}</span><span>${escapeHtml(t('upd_btn_view_github'))}</span></button>
-                ${downloadBtnHtml}
+                ${fallbackDownloadBtnHtml}
+                ${primaryActionHtml}
             </div>
         `
     });
+
+    let unlistenProgress = null;
+    let isUpdating = false;
+    let isApplyingCritical = false;
+
+    const cleanupListener = () => {
+        if (typeof unlistenProgress === 'function') {
+            try {
+                unlistenProgress();
+            } catch (_) {}
+            unlistenProgress = null;
+        }
+    };
 
     return _dlgRunModal(dialog, 'later', (finish) => {
         const notesBox = dialog.querySelector('.upd-notes-box');
@@ -459,6 +590,41 @@ export function showUpdateAvailableDialog(release) {
         const laterBtn = dialog.querySelector('#dlgUpdBtnLater');
         const githubBtn = dialog.querySelector('#dlgUpdBtnGitHub');
         const downloadBtn = dialog.querySelector('#dlgUpdBtnDownload');
+        const selfUpdateBtn = dialog.querySelector('#dlgUpdBtnSelfUpdate');
+        const selfUpdateText = dialog.querySelector('#dlgUpdBtnSelfUpdateText');
+        const fallbackBtn = dialog.querySelector('#dlgUpdBtnFallbackDownload');
+        const progressWrap = dialog.querySelector('#dlgUpdProgressWrap');
+        const progressLabel = dialog.querySelector('#dlgUpdProgressLabel');
+        const progressMeta = dialog.querySelector('#dlgUpdProgressMeta');
+        const progressFill = dialog.querySelector('#dlgUpdProgressFill');
+        const errorBox = dialog.querySelector('#dlgUpdErrorBox');
+        const closeXBtn = dialog.querySelector('[data-dlg-close]');
+
+        const setUpdatingUi = (active) => {
+            isUpdating = active;
+            if (skipBtn) skipBtn.disabled = active;
+            if (githubBtn) githubBtn.disabled = active;
+            if (selfUpdateBtn) selfUpdateBtn.disabled = active;
+            if (closeXBtn) closeXBtn.disabled = active;
+            if (laterBtn) {
+                laterBtn.textContent = active ? t('dlg_btn_cancel') : t('upd_btn_remind_later');
+                laterBtn.disabled = false;
+            }
+        };
+
+        const renderProgress = (ev) => {
+            if (!progressWrap || !progressLabel || !progressMeta || !progressFill) return;
+            const info = _updFormatPhaseText(ev);
+            progressWrap.classList.remove('hidden');
+            progressLabel.textContent = info.label;
+            progressMeta.textContent = info.meta;
+            progressFill.classList.toggle('is-indeterminate', !!info.indeterminate);
+            progressFill.style.width = info.indeterminate ? '100%' : `${Math.max(0, Math.min(100, info.pct))}%`;
+            if (ev && (ev.phase === 'applying' || ev.phase === 'relaunching')) {
+                isApplyingCritical = true;
+                if (laterBtn) laterBtn.disabled = true;
+            }
+        };
 
         if (notesBox) {
             const handleNoteLinkActivation = (e) => {
@@ -478,6 +644,7 @@ export function showUpdateAvailableDialog(release) {
 
         if (skipBtn) {
             skipBtn.addEventListener('click', () => {
+                if (isUpdating) return;
                 if (state && state.prefs) {
                     state.prefs.skippedUpdateVersion = release.tagName;
                     savePersistedState(true);
@@ -488,11 +655,20 @@ export function showUpdateAvailableDialog(release) {
         }
 
         if (laterBtn) {
-            laterBtn.addEventListener('click', () => finish('later'));
+            laterBtn.addEventListener('click', () => {
+                if (isApplyingCritical) return;
+                if (isUpdating) {
+                    laterBtn.disabled = true;
+                    api.cancel_self_update().catch(() => {});
+                    return;
+                }
+                finish('later');
+            });
         }
 
         if (githubBtn) {
             githubBtn.addEventListener('click', () => {
+                if (isUpdating) return;
                 openExternalUrl(release.htmlUrl || GITHUB_RELEASES_URL);
             });
         }
@@ -502,7 +678,83 @@ export function showUpdateAvailableDialog(release) {
                 openExternalUrl(asset.downloadUrl);
             });
         }
+
+        if (fallbackBtn && asset) {
+            fallbackBtn.addEventListener('click', () => {
+                openExternalUrl(asset.downloadUrl);
+            });
+        }
+
+        if (selfUpdateBtn && canSelfUpdate) {
+            selfUpdateBtn.addEventListener('click', async () => {
+                if (isUpdating) return;
+                if (errorBox) {
+                    errorBox.classList.add('hidden');
+                    errorBox.textContent = '';
+                }
+                if (fallbackBtn) {
+                    fallbackBtn.classList.add('hidden');
+                }
+                isApplyingCritical = false;
+                setUpdatingUi(true);
+                renderProgress({ phase: 'downloading_checksum', downloadedBytes: 0, totalBytes: 0, percent: 0 });
+
+                cleanupListener();
+                unlistenProgress = await listenEvent('self-update-progress', (payload) => {
+                    if (!payload || typeof payload !== 'object') return;
+                    if (payload.phase === 'cancelled' || payload.phase === 'error') return;
+                    renderProgress(payload);
+                });
+
+                try {
+                    const res = await api.start_self_update({
+                        assetUrl: selfUpdateAsset.downloadUrl,
+                        assetName: selfUpdateAsset.name,
+                        checksumsUrl: checksumsAsset.downloadUrl,
+                        expectedSize: selfUpdateAsset.size > 0 ? selfUpdateAsset.size : null
+                    });
+                    if (res && res.status === 'cancelled') {
+                        cleanupListener();
+                        isApplyingCritical = false;
+                        setUpdatingUi(false);
+                        if (progressWrap) progressWrap.classList.add('hidden');
+                        showNotification(t('upd_cancelled_notice'), 'info', 3000);
+                        return;
+                    }
+                    if (res && res.status === 'relaunching') {
+                        renderProgress({ phase: 'relaunching', downloadedBytes: 1, totalBytes: 1, percent: 100 });
+                        return;
+                    }
+                } catch (err) {
+                    cleanupListener();
+                    isApplyingCritical = false;
+                    setUpdatingUi(false);
+                    if (progressWrap) progressWrap.classList.add('hidden');
+                    const errMsg = (err && err.message) ? err.message : t('upd_self_update_failed');
+                    if (errorBox) {
+                        errorBox.textContent = errMsg;
+                        errorBox.classList.remove('hidden');
+                    }
+                    if (selfUpdateText) {
+                        selfUpdateText.textContent = t('upd_btn_retry');
+                    }
+                    if (fallbackBtn) {
+                        fallbackBtn.classList.remove('hidden');
+                    }
+                }
+            });
+        }
+    }, {
+        beforeCancel: (finish) => {
+            if (isApplyingCritical) return;
+            if (isUpdating) {
+                api.cancel_self_update().catch(() => {});
+                return;
+            }
+            finish('later');
+        }
     }).finally(() => {
+        cleanupListener();
         _updDialogOpen = false;
     });
 }

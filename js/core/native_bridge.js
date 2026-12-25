@@ -343,6 +343,23 @@ export const api = {
         return _bridgeInvoke('clear_os_file_clipboard_if_seq', { expectedSeq });
     },
 
+    get_self_update_capability() {
+        return _bridgeInvoke('get_self_update_capability');
+    },
+
+    start_self_update({ assetUrl, assetName, checksumsUrl, expectedSize = null }) {
+        return _bridgeInvoke('start_self_update', {
+            assetUrl,
+            assetName,
+            checksumsUrl,
+            expectedSize
+        });
+    },
+
+    cancel_self_update() {
+        return _bridgeInvoke('cancel_self_update');
+    },
+
     open_url({ url }) {
         return _bridgeInvoke('open_url', { url });
     },

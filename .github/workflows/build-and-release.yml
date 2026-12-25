@@ -108,6 +108,14 @@ jobs:
         merge-multiple: true
         path: release-assets
 
+    - name: Generate SHA-256 Checksums
+      shell: bash
+      run: |
+        cd release-assets
+        rm -f SHA256SUMS.txt
+        sha256sum * > SHA256SUMS.txt
+        cat SHA256SUMS.txt
+
     - name: List Release Assets
       run: ls -la release-assets
 

@@ -13,6 +13,7 @@ pub mod repair;
 pub mod search;
 pub mod shp;
 pub mod tmp;
+pub mod updater;
 pub mod video;
 pub mod vxl;
 pub mod windows;
@@ -45,6 +46,8 @@ pub use search::*;
 pub use shp::*;
 #[allow(unused_imports)]
 pub use tmp::*;
+#[allow(unused_imports)]
+pub use updater::*;
 #[allow(unused_imports)]
 pub use video::*;
 #[allow(unused_imports)]

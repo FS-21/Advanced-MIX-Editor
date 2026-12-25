@@ -2,14 +2,11 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "windows")]
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-#[cfg(target_os = "windows")]
-use tauri::Manager;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::error::{AmeError, AmeResult};
 use crate::fs_ops::{self, detect_disk_is_mix, list_windows_drives, TransferItem};
@@ -661,7 +658,9 @@ pub async fn confirm_abort_and_exit_app(app: AppHandle) {
     .await;
 }
 
+#[cfg(target_os = "windows")]
 const MAX_OS_CLIPBOARD_ARCHIVE_ITEMS: usize = 5_000;
+#[cfg(target_os = "windows")]
 const MAX_OS_CLIPBOARD_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_OS_CLIPBOARD_READ_PATHS: usize = 10_000;
 
@@ -732,8 +731,20 @@ fn paths_appear_bag_compatible(paths: &[String], check_disk_dirs: bool) -> bool 
     true
 }
 
+#[allow(dead_code)]
+fn strip_win32_verbatim_str(s: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        std::borrow::Cow::Owned(format!(r"\\{}", rest))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        std::borrow::Cow::Borrowed(rest)
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
 /// Builds a Win32 `DROPFILES` UTF-16LE buffer (`CF_HDROP`) for one or more file paths
 /// separated by NUL and terminated by a double wide NUL (`\0\0`).
+#[allow(dead_code)]
 fn build_dropfiles_wide_multi(paths: &[PathBuf]) -> Vec<u8> {
     let mut wide_lists: Vec<Vec<u16>> = Vec::with_capacity(paths.len());
     let mut total_units = 0usize;
@@ -752,13 +763,7 @@ fn build_dropfiles_wide_multi(paths: &[PathBuf]) -> Vec<u8> {
         #[cfg(not(target_os = "windows"))]
         let units: Vec<u16> = {
             let raw = clean.to_string_lossy();
-            let normalized = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-                std::borrow::Cow::Owned(format!(r"\\{}", rest))
-            } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-                std::borrow::Cow::Borrowed(rest)
-            } else {
-                raw
-            };
+            let normalized = strip_win32_verbatim_str(raw.as_ref());
             normalized.encode_utf16().filter(|&u| u != 0).collect()
         };
 
@@ -788,6 +793,7 @@ fn build_dropfiles_wide_multi(paths: &[PathBuf]) -> Vec<u8> {
 }
 
 /// Parses all file paths from a raw Win32 `DROPFILES` (`CF_HDROP`) memory block.
+#[allow(dead_code)]
 fn parse_all_dropfile_paths(raw: &[u8]) -> Vec<PathBuf> {
     if raw.len() < 20 {
         return Vec::new();
@@ -1388,5 +1394,13 @@ mod tests {
         // Corrupt / truncated buffers safely return empty
         assert!(parse_all_dropfile_paths(&[]).is_empty());
         assert!(parse_all_dropfile_paths(&[0u8; 19]).is_empty());
+        assert_eq!(
+            strip_win32_verbatim_str(r"\\?\C:\Games\RA2\ra2md.mix"),
+            r"C:\Games\RA2\ra2md.mix"
+        );
+        assert_eq!(
+            strip_win32_verbatim_str(r"\\?\UNC\server\share\a.mix"),
+            r"\\server\share\a.mix"
+        );
     }
 }

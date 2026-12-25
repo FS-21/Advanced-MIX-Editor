@@ -72,6 +72,7 @@ export const state = {
     lastViewerPalettes: {},
     shortcuts: {},
     prefs: {
+        showType: true,
         showIdHex: true,
         showOffset: false,
         showInspector: true,
@@ -842,6 +843,7 @@ function _stateBuildConfigPayload() {
         isPortable: state.isPortable !== false,
         lastDir: state.lastDir || '',
         prefs: {
+            showType: state.prefs.showType !== false,
             showIdHex: state.prefs.showIdHex !== false,
             showOffset: !!state.prefs.showOffset,
             showInspector: state.prefs.showInspector !== false,
@@ -987,6 +989,7 @@ function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
     }
 
     if (cfg.prefs && typeof cfg.prefs === 'object') {
+        if (typeof cfg.prefs.showType === 'boolean') state.prefs.showType = cfg.prefs.showType;
         if (typeof cfg.prefs.showIdHex === 'boolean') state.prefs.showIdHex = cfg.prefs.showIdHex;
         if (typeof cfg.prefs.showOffset === 'boolean') state.prefs.showOffset = cfg.prefs.showOffset;
         if (typeof cfg.prefs.showInspector === 'boolean') state.prefs.showInspector = cfg.prefs.showInspector;

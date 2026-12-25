@@ -1005,9 +1005,11 @@ function _paneGetColumns(pane) {
     const inMix = isMixLocation(pane.location);
     const available = {
         name: { id: 'name', label: t('pane_col_name'), cls: 'col-name' },
-        type: { id: 'type', label: t('pane_col_type'), cls: 'col-type' },
         size: { id: 'size', label: t('pane_col_size'), cls: 'col-size' }
     };
+    if (state.prefs.showType !== false) {
+        available.type = { id: 'type', label: t('pane_col_type'), cls: 'col-type' };
+    }
     if (inMix && state.prefs.showIdHex !== false) {
         available.id = { id: 'id', label: t('pane_col_id'), cls: 'col-id' };
     }
@@ -1029,6 +1031,16 @@ function _paneGetColumns(pane) {
 
 function _paneOpenColumnHeaderMenu(x, y) {
     const items = [
+        {
+            label: t('col_ctx_show_type'),
+            icon: state.prefs.showType !== false ? 'check' : null,
+            onClick: () => {
+                state.prefs.showType = state.prefs.showType === false;
+                savePersistedState();
+                refreshActivePanesDom();
+                updateToolbarState();
+            }
+        },
         {
             label: t('col_ctx_show_id'),
             icon: state.prefs.showIdHex !== false ? 'check' : null,

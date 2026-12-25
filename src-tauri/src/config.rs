@@ -447,6 +447,8 @@ fn format_clean_zoom(val: f64) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct AppPrefs {
     #[serde(default = "default_true")]
+    pub show_type: bool,
+    #[serde(default = "default_true")]
     pub show_id_hex: bool,
     #[serde(default)]
     pub show_offset: bool,
@@ -647,6 +649,7 @@ pub struct AppPrefs {
 impl Default for AppPrefs {
     fn default() -> Self {
         Self {
+            show_type: true,
             show_id_hex: true,
             show_offset: false,
             show_inspector: true,
@@ -1494,6 +1497,7 @@ pub fn serialize_ini(config: &AppConfig) -> String {
             ));
         }
     }
+    out.push_str(&format!("ShowType={}\n", config.prefs.show_type));
     out.push_str(&format!("ShowIdHex={}\n", config.prefs.show_id_hex));
     out.push_str(&format!("ShowOffset={}\n", config.prefs.show_offset));
     out.push_str(&format!("ShowInspector={}\n", config.prefs.show_inspector));
@@ -1960,6 +1964,7 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                         .ok()
                         .and_then(|loc| sanitize_last_dest_location(Some(loc)));
                 }
+                "ShowType" => cfg.prefs.show_type = parse_bool(v, true),
                 "ShowIdHex" => cfg.prefs.show_id_hex = parse_bool(v, true),
                 "ShowOffset" => cfg.prefs.show_offset = parse_bool(v, false),
                 "ShowInspector" => cfg.prefs.show_inspector = parse_bool(v, true),
@@ -2896,6 +2901,7 @@ mod tests {
             is_portable: true,
             last_dir: r"C:\Games\RA2".to_string(),
             prefs: AppPrefs {
+                show_type: false,
                 show_id_hex: true,
                 show_offset: true,
                 show_inspector: false,
@@ -3234,6 +3240,7 @@ mod tests {
 
         let parsed = parse_ini(&text, cfg.config_path.clone(), true);
         assert_eq!(parsed.last_dir, cfg.last_dir);
+        assert_eq!(parsed.prefs.show_type, false);
         assert_eq!(parsed.prefs.show_offset, true);
         assert_eq!(parsed.prefs.show_inspector, false);
         assert_eq!(parsed.prefs.inspector_width, Some(420));

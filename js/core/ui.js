@@ -1136,6 +1136,7 @@ export function updateToolbarState() {
         'toggle-split': isExplorer,
         'toggle-inspector': true,
         'toggle-tasks': true,
+        'toggle-col-type': true,
         'toggle-col-id': true,
         'toggle-col-offset': true,
         'reload-pane': isExplorer && hasLocation,
@@ -1158,6 +1159,7 @@ export function updateToolbarState() {
         'toggle-split': !!(isExplorer && tab.splitEnabled),
         'toggle-inspector': drawerOpen && _uiDrawerMode === 'inspector',
         'toggle-tasks': drawerOpen && _uiDrawerMode === 'tasks',
+        'toggle-col-type': state.prefs.showType !== false,
         'toggle-col-id': state.prefs.showIdHex !== false,
         'toggle-col-offset': !!state.prefs.showOffset,
         'toggle-splash': state.prefs.showSplash !== false

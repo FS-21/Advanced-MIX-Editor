@@ -718,6 +718,7 @@ export function showPreferencesDialog(options = {}) {
     const showSplash = !state.prefs || state.prefs.showSplash !== false;
     const confirmDiskMove = !state.prefs || state.prefs.confirmDiskMove !== false;
     const checkUpdatesOnStartup = !state.prefs || state.prefs.checkUpdatesOnStartup !== false;
+    const showType = !state.prefs || state.prefs.showType !== false;
     const showIdHex = !state.prefs || state.prefs.showIdHex !== false;
     const showOffset = !!(state.prefs && state.prefs.showOffset);
     const pipPrefs = _pdlgEnsurePipPrefs();
@@ -849,6 +850,13 @@ export function showPreferencesDialog(options = {}) {
                                     <span class="dlg-checkbox-hint" data-i18n="pref_show_splash_hint">${escapeHtml(t('pref_show_splash_hint'))}</span>
                                 </span>
                             </label>
+                            <label class="checkbox-row checkbox-row-stacked" data-i18n-tooltip="tt_pref_show_type" data-tooltip="${escapeHtml(t('tt_pref_show_type'))}">
+                                <input type="checkbox" id="chkPrefType" ${showType ? 'checked' : ''}>
+                                <span class="dlg-checkbox-text">
+                                    <span data-i18n="pref_show_type">${escapeHtml(t('pref_show_type'))}</span>
+                                    <span class="dlg-checkbox-hint" data-i18n="pref_show_type_hint">${escapeHtml(t('pref_show_type_hint'))}</span>
+                                </span>
+                            </label>
                             <label class="checkbox-row checkbox-row-stacked" data-i18n-tooltip="tt_pref_show_id_hex" data-tooltip="${escapeHtml(t('tt_pref_show_id_hex'))}">
                                 <input type="checkbox" id="chkPrefIdHex" ${showIdHex ? 'checked' : ''}>
                                 <span class="dlg-checkbox-text">
@@ -977,6 +985,7 @@ export function showPreferencesDialog(options = {}) {
         const updatesVerBadge = dialog.querySelector('#prefUpdatesVersion');
         const btnCheckUpdates = dialog.querySelector('#prefBtnCheckUpdates');
         const updateMsgEl = dialog.querySelector('#prefUpdateMsg');
+        const typeChk = dialog.querySelector('#chkPrefType');
         const idHexChk = dialog.querySelector('#chkPrefIdHex');
         const offsetChk = dialog.querySelector('#chkPrefOffset');
         const pipPolicySel = dialog.querySelector('#selPrefPipPolicy');
@@ -1578,6 +1587,15 @@ export function showPreferencesDialog(options = {}) {
             updateToolbarState();
             changed = true;
         });
+
+        if (typeChk) {
+            typeChk.addEventListener('change', () => {
+                state.prefs.showType = !!typeChk.checked;
+                savePersistedState(true);
+                updateToolbarState();
+                changed = true;
+            });
+        }
 
         idHexChk.addEventListener('change', () => {
             state.prefs.showIdHex = !!idHexChk.checked;

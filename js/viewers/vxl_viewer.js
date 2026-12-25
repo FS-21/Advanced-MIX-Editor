@@ -2632,6 +2632,12 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
                                         <span class="vxl-range-val" data-vxl-tur-yaw-val>0°</span>
                                     </div>
                                 ` : ''}
+                                <div class="vxl-tur-offset-row">
+                                    <span class="vxl-tur-offset-lbl" data-tooltip="${escapeHtml(t('tt_vxl_turret_spin'))}">${escapeHtml(t('vxl_turret_spin'))}</span>
+                                    <input type="number" class="vxl-tur-offset-inp" data-vxl-tur-spin min="-360" max="360" step="5" value="0" data-tooltip="${escapeHtml(t('tt_vxl_turret_spin'))}">
+                                    <span class="vxl-tur-offset-unit">${escapeHtml(t('vxl_turret_spin_unit'))}</span>
+                                    <button type="button" class="vxl-chip-btn" data-vxl-tur-spin-stop data-tooltip="${escapeHtml(t('tt_vxl_turret_spin_stop'))}">0</button>
+                                </div>
                                 ${hasBarrel ? `
                                     <div class="vxl-slider-row">
                                         <span>${escapeHtml(t('vxl_barrel_pitch'))}</span>
@@ -2814,6 +2820,7 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
     let currentFrameFloat = 0;
     let isPlaying = false;
     let autoSpin = false;
+    let turretSpinDegPerSec = 0;
     let isScrubbingSlider = false;
     let animRafId = null;
     let lastAnimMs = 0;
@@ -3445,7 +3452,8 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
         lastAnimMs = performance.now();
         const tick = (now) => {
             animRafId = null;
-            if (isStale() || (!isPlaying && !autoSpin)) return;
+            const hasTurretSpin = Math.abs(turretSpinDegPerSec) > 1e-4;
+            if (isStale() || (!isPlaying && !autoSpin && !hasTurretSpin)) return;
             const dt = Math.min(0.1, Math.max(0, (now - lastAnimMs) / 1000));
             lastAnimMs = now;
             const patch = {};
@@ -3464,9 +3472,21 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
             if (autoSpin) {
                 patch.yawDeg = ((renderer.getState().yawDeg + dt * 45) % 360 + 360) % 360;
             }
+            if (hasTurretSpin) {
+                const curTurYaw = Number(renderer.getState().turretYawDeg) || 0;
+                const nextTurYaw = ((curTurYaw + dt * turretSpinDegPerSec + 180) % 360 + 360) % 360 - 180;
+                patch.turretYawDeg = nextTurYaw;
+                const roundedYaw = Math.round(nextTurYaw);
+                if (turYawEl && document.activeElement !== turYawEl) {
+                    turYawEl.value = String(roundedYaw);
+                }
+                if (turYawVal) {
+                    turYawVal.textContent = `${roundedYaw}°`;
+                }
+            }
             renderer.setState(patch);
             updateTransportUi();
-            if (isPlaying || autoSpin) {
+            if (isPlaying || autoSpin || Math.abs(turretSpinDegPerSec) > 1e-4) {
                 animRafId = requestAnimationFrame(tick);
             }
         };
@@ -3479,7 +3499,7 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
             currentFrameFloat = 0;
             renderer.setState({ frameFloat: 0 });
         }
-        if (!autoSpin && animRafId !== null) {
+        if (!autoSpin && Math.abs(turretSpinDegPerSec) <= 1e-4 && animRafId !== null) {
             cancelAnimationFrame(animRafId);
             animRafId = null;
         }
@@ -3654,7 +3674,7 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
 
     const stageInteractionOpts = {
         plainWheelZoom: false,
-        isPlaying: () => isPlaying || autoSpin,
+        isPlaying: () => isPlaying || autoSpin || Math.abs(turretSpinDegPerSec) > 1e-4,
         onInteractStart: () => {
             if (autoSpin) {
                 autoSpin = false;
@@ -3678,6 +3698,7 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
     rec.cleanup = () => {
         isPlaying = false;
         autoSpin = false;
+        turretSpinDegPerSec = 0;
         if (animRafId !== null) { cancelAnimationFrame(animRafId); animRafId = null; }
         unbindStage();
         if (ro) { try { ro.disconnect(); } catch (_) {} }
@@ -3784,7 +3805,10 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
                 autoSpin = val;
                 updateTransportUi();
                 if (autoSpin) ensureAnimLoop();
-                else if (!isPlaying && animRafId !== null) { cancelAnimationFrame(animRafId); animRafId = null; }
+                else if (!isPlaying && Math.abs(turretSpinDegPerSec) <= 1e-4 && animRafId !== null) {
+                    cancelAnimationFrame(animRafId);
+                    animRafId = null;
+                }
             }
         },
         onBackground: setStageBackground
@@ -3969,9 +3993,11 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
         });
     });
 
-    // Turret yaw, barrel pitch & TurretOffset (leptons) articulation
+    // Turret yaw, turret spin speed, barrel pitch & TurretOffset (leptons) articulation
     const turYawEl = mountEl.querySelector('[data-vxl-tur-yaw]');
     const turYawVal = mountEl.querySelector('[data-vxl-tur-yaw-val]');
+    const turSpinEl = mountEl.querySelector('[data-vxl-tur-spin]');
+    const turSpinStopBtn = mountEl.querySelector('[data-vxl-tur-spin-stop]');
     const barlPitchEl = mountEl.querySelector('[data-vxl-barl-pitch]');
     const barlPitchVal = mountEl.querySelector('[data-vxl-barl-pitch-val]');
     const turOffsetEl = mountEl.querySelector('[data-vxl-tur-offset]');
@@ -3979,6 +4005,19 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
     const turOffsetAutoChk = mountEl.querySelector('[data-vxl-tur-offset-auto]');
     const turOffsetSrcEl = mountEl.querySelector('[data-vxl-tur-offset-src]');
     const artResetBtn = mountEl.querySelector('[data-vxl-art-reset]');
+    const setVxlTurretSpinSpeed = (rawVal) => {
+        const clamped = Math.max(-360, Math.min(360, Number(rawVal) || 0));
+        turretSpinDegPerSec = Math.abs(clamped) < 1e-4 ? 0 : clamped;
+        if (turSpinEl && document.activeElement !== turSpinEl) {
+            turSpinEl.value = String(turretSpinDegPerSec);
+        }
+        if (Math.abs(turretSpinDegPerSec) > 1e-4) {
+            ensureAnimLoop();
+        } else if (!isPlaying && !autoSpin && animRafId !== null) {
+            cancelAnimationFrame(animRafId);
+            animRafId = null;
+        }
+    };
     const setVxlTurretOffset = (rawVal, sourceBadgeText = null, sourceBadgeTip = null) => {
         const clamped = Math.max(-2048, Math.min(2048, Math.round(Number(rawVal) || 0)));
         if (turOffsetEl && document.activeElement !== turOffsetEl) {
@@ -4033,6 +4072,21 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
             renderer.setState({ turretYawDeg: v });
         });
     }
+    if (turSpinEl) {
+        const applyManualSpin = () => {
+            const n = Number(turSpinEl.value);
+            if (!Number.isFinite(n)) return;
+            setVxlTurretSpinSpeed(n);
+        };
+        turSpinEl.addEventListener('input', applyManualSpin);
+        turSpinEl.addEventListener('change', applyManualSpin);
+    }
+    if (turSpinStopBtn) {
+        turSpinStopBtn.addEventListener('click', () => {
+            if (turSpinEl) turSpinEl.value = '0';
+            setVxlTurretSpinSpeed(0);
+        });
+    }
     if (barlPitchEl) {
         barlPitchEl.addEventListener('input', () => {
             const v = Number(barlPitchEl.value) || 0;
@@ -4064,6 +4118,8 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
     }
     if (artResetBtn) {
         artResetBtn.addEventListener('click', () => {
+            if (turSpinEl) turSpinEl.value = '0';
+            setVxlTurretSpinSpeed(0);
             if (turYawEl) turYawEl.value = '0';
             if (turYawVal) turYawVal.textContent = '0°';
             if (barlPitchEl) barlPitchEl.value = '0';
@@ -5209,6 +5265,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     let lastEditAt = 0;
 
     let isPlaying = false;
+    let hvaTurretSpinDegPerSec = 0;
     let rafId = null;
     let lastMs = 0;
     let isScrubbingSlider = false;
@@ -5359,6 +5416,12 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
                                 </label>
                             </div>
                             <div class="vxl-tur-offset-src" data-hvaws-tur-offset-src hidden></div>
+                            <div class="vxl-tur-offset-row">
+                                <span class="vxl-tur-offset-lbl" data-tooltip="${escapeHtml(t('tt_vxl_turret_spin'))}">${escapeHtml(t('vxl_turret_spin'))}</span>
+                                <input type="number" class="vxl-tur-offset-inp" data-hvaws-tur-spin min="-360" max="360" step="5" value="0" data-tooltip="${escapeHtml(t('tt_vxl_turret_spin'))}">
+                                <span class="vxl-tur-offset-unit">${escapeHtml(t('vxl_turret_spin_unit'))}</span>
+                                <button type="button" class="hva-ws-nudge-btn" data-hvaws-tur-spin-zero data-tooltip="${escapeHtml(t('tt_vxl_turret_spin_stop'))}">0</button>
+                            </div>
                         </div>
                     ` : ''}
                     ${Array.isArray(hvaInfo.diagnostics) && hvaInfo.diagnostics.length > 0 ? _vxlvRenderDiagnosticsHtml(hvaInfo.diagnostics, false) : ''}
@@ -6129,7 +6192,10 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     const stopPlayback = (rewind = false) => {
         const wasPlaying = isPlaying;
         isPlaying = false;
-        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+        if (Math.abs(hvaTurretSpinDegPerSec) <= 1e-4 && rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+        }
         if (rewind) {
             currentFrameFloat = 0;
             renderer.setState({ frameFloat: 0 });
@@ -6142,17 +6208,38 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
 
     const tick = (now) => {
         rafId = null;
-        if (isStale() || !isPlaying) return;
+        const hasSpin = Math.abs(hvaTurretSpinDegPerSec) > 1e-4;
+        if (isStale() || (!isPlaying && !hasSpin)) return;
         const dt = Math.min(0.1, Math.max(0, (now - lastMs) / 1000));
         lastMs = now;
-        currentFrameFloat += dt * Math.max(1, prefs.fps);
-        if (currentFrameFloat >= numFrames) {
-            if (prefs.loop) currentFrameFloat = currentFrameFloat % numFrames;
-            else { currentFrameFloat = numFrames - 1; isPlaying = false; }
+        const patch = {};
+        if (isPlaying && numFrames > 1) {
+            currentFrameFloat += dt * Math.max(1, prefs.fps);
+            if (currentFrameFloat >= numFrames) {
+                if (prefs.loop) currentFrameFloat = currentFrameFloat % numFrames;
+                else { currentFrameFloat = numFrames - 1; isPlaying = false; }
+            }
+            patch.frameFloat = prefs.interpolateHva ? currentFrameFloat : Math.floor(currentFrameFloat);
         }
-        renderer.setState({ frameFloat: prefs.interpolateHva ? currentFrameFloat : Math.floor(currentFrameFloat) });
-        syncFrameDependentUi();
-        if (isPlaying) rafId = requestAnimationFrame(tick);
+        if (hasSpin) {
+            const curYaw = Number(renderer.getState().turretYawDeg) || 0;
+            patch.turretYawDeg = ((curYaw + dt * hvaTurretSpinDegPerSec + 180) % 360 + 360) % 360 - 180;
+        }
+        renderer.setState(patch);
+        if (isPlaying) {
+            syncFrameDependentUi();
+        } else if (hasSpin) {
+            drawViewportGizmo();
+        }
+        if (isPlaying || Math.abs(hvaTurretSpinDegPerSec) > 1e-4) {
+            rafId = requestAnimationFrame(tick);
+        }
+    };
+
+    const ensureHvaAnimLoop = () => {
+        if (rafId !== null) return;
+        lastMs = performance.now();
+        rafId = requestAnimationFrame(tick);
     };
 
     const togglePlayback = () => {
@@ -6160,9 +6247,8 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         if (isPlaying) { stopPlayback(false); return; }
         if (currentFrameFloat >= numFrames - 1 && !prefs.loop) currentFrameFloat = 0;
         isPlaying = true;
-        lastMs = performance.now();
         syncChrome();
-        rafId = requestAnimationFrame(tick);
+        ensureHvaAnimLoop();
     };
 
     const gotoFrame = (idx) => {
@@ -6647,6 +6733,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     rec.ctx = { kind: 'hva', dirty: false, togglePlayback, stepFrame, save: performSave };
     rec.cleanup = () => {
         isPlaying = false;
+        hvaTurretSpinDegPerSec = 0;
         if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
         closeInterpPopover();
         if (interpPopEl && interpPopEl.parentNode) interpPopEl.parentNode.removeChild(interpPopEl);
@@ -7045,6 +7132,36 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     const hvaTurOffsetReadBtn = q('[data-hvaws-tur-offset-read]');
     const hvaTurOffsetAutoChk = q('[data-hvaws-tur-offset-auto]');
     const hvaTurOffsetSrcEl = q('[data-hvaws-tur-offset-src]');
+    const hvaTurSpinEl = q('[data-hvaws-tur-spin]');
+    const hvaTurSpinZeroBtn = q('[data-hvaws-tur-spin-zero]');
+    const setHvaTurretSpinSpeed = (rawVal) => {
+        const clamped = Math.max(-360, Math.min(360, Number(rawVal) || 0));
+        hvaTurretSpinDegPerSec = Math.abs(clamped) < 1e-4 ? 0 : clamped;
+        if (hvaTurSpinEl && document.activeElement !== hvaTurSpinEl) {
+            hvaTurSpinEl.value = String(hvaTurretSpinDegPerSec);
+        }
+        if (Math.abs(hvaTurretSpinDegPerSec) > 1e-4) {
+            ensureHvaAnimLoop();
+        } else if (!isPlaying && rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+        }
+    };
+    if (hvaTurSpinEl) {
+        const applyHvaTurSpin = () => {
+            const n = Number(hvaTurSpinEl.value);
+            if (!Number.isFinite(n)) return;
+            setHvaTurretSpinSpeed(n);
+        };
+        hvaTurSpinEl.addEventListener('input', applyHvaTurSpin);
+        hvaTurSpinEl.addEventListener('change', applyHvaTurSpin);
+    }
+    if (hvaTurSpinZeroBtn) {
+        hvaTurSpinZeroBtn.addEventListener('click', () => {
+            if (hvaTurSpinEl) hvaTurSpinEl.value = '0';
+            setHvaTurretSpinSpeed(0);
+        });
+    }
     const setHvaTurretOffset = (rawVal, sourceBadgeText = null, sourceBadgeTip = null) => {
         const clamped = Math.max(-2048, Math.min(2048, Math.round(Number(rawVal) || 0)));
         if (hvaTurOffsetEl && document.activeElement !== hvaTurOffsetEl) {

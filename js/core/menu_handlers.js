@@ -482,6 +482,12 @@ export async function dispatchAction(action) {
         case 'pip-close-all':
             await closeAllPipWindows();
             break;
+        case 'toggle-col-type':
+            state.prefs.showType = state.prefs.showType === false;
+            savePersistedState();
+            refreshActivePanesDom();
+            updateToolbarState();
+            break;
         case 'toggle-col-id':
             state.prefs.showIdHex = state.prefs.showIdHex === false;
             savePersistedState();

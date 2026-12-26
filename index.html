@@ -62,7 +62,7 @@
         </div>
         <div class="splash-title">
             Advanced MIX Editor
-            <span class="splash-version">v1.2.0</span>
+            <span class="splash-version">v1.2.1</span>
         </div>
         <div class="splash-credits" data-i18n="splash_by">By FS-21</div>
     </div>
@@ -126,6 +126,14 @@
                             <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg></span>
                             <span data-i18n="menu_open_mix">Open MIX Archive...</span>
                             <span class="shortcut" data-shortcut-action="open-mix">Ctrl+O</span>
+                        </div>
+                        <div class="menu-submenu-item">
+                            <div class="menu-action menu-submenu-trigger" data-submenu="recents-menu" data-action="recents-menu" data-i18n-tooltip="tt_menu_recents" aria-haspopup="true" aria-expanded="false">
+                                <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+                                <span data-i18n="menu_recents">Recent Locations</span>
+                                <span class="menu-submenu-arrow" aria-hidden="true">▸</span>
+                            </div>
+                            <div class="menu-submenu menu-submenu-recents" id="menuRecentsSubmenu" role="menu"></div>
                         </div>
                         <div class="menu-submenu-item">
                             <div class="menu-action menu-submenu-trigger" data-submenu="new-menu" data-action="new-menu" data-i18n-tooltip="tt_menu_new" aria-haspopup="true" aria-expanded="false">
@@ -222,10 +230,6 @@
                         <div class="menu-action" data-action="open-in-explorer" data-i18n-tooltip="tt_open_in_explorer">
                             <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></span>
                             <span data-i18n="menu_open_in_explorer">Open in System File Manager</span>
-                        </div>
-                        <div class="menu-action" data-action="file-associations" data-i18n-tooltip="tt_file_associations">
-                            <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
-                            <span data-i18n="menu_file_associations">Associate .mix / .mmx / .yro Files</span>
                         </div>
                         <div class="menu-action" data-action="manage-profiles" data-i18n-tooltip="tt_manage_profiles">
                             <span class="menu-svg-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></span>

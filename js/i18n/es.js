@@ -4231,5 +4231,13 @@ export const LOCALE_ES = {
   "txted_filter_copied_toast": "Se copiaron {{count}} línea(s) filtradas al portapapeles.",
   "txted_filter_ctx_jump": "Saltar a esta línea (Línea {{line}})",
   "txted_filter_ctx_copy_line": "Copiar esta línea",
-  "txted_filter_ctx_copy_all": "Copiar todas las líneas filtradas ({{count}})"
+  "txted_filter_ctx_copy_all": "Copiar todas las líneas filtradas ({{count}})",
+  "wsa_embedded_pal_name": "Paleta WSA incrustada",
+  "wsa_ctx_menu": "Animación WSA",
+  "menu_recents": "Ubicaciones recientes",
+  "tt_menu_recents": "Ubicaciones recientes\nReabre carpetas, archivos MIX y bancos BAG visitados recientemente.",
+  "menu_recents_empty": "Sin ubicaciones recientes",
+  "tt_menu_recent_item": "{{path}}\nClic para abrir en el panel activo · Ctrl+Clic o clic central para abrir en nueva pestaña.",
+  "menu_recents_clear": "Limpiar recientes",
+  "dlg_sc_delete_silent": "Eliminar sin confirmación"
 };

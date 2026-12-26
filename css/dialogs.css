@@ -1613,6 +1613,12 @@ dialog.dialog-dark.dialog-update .dialog-footer {
     line-height: 1.4;
 }
 
+.upd-progress-wrap.hidden,
+.upd-error-box.hidden,
+#dlgUpdBtnFallbackDownload.hidden {
+    display: none !important;
+}
+
 .upd-progress-wrap {
     display: flex;
     flex-direction: column;

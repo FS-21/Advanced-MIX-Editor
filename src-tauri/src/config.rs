@@ -1257,6 +1257,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub search_history: Vec<SearchHistoryItem>,
     #[serde(default)]
+    pub recent_locations: Vec<Location>,
+    #[serde(default)]
     pub scope_presets: Vec<ScopePresetItem>,
     #[serde(default)]
     pub game_profiles: Vec<GameProfile>,
@@ -1286,6 +1288,7 @@ impl Default for AppConfig {
             pip_sizes: BTreeMap::new(),
             pip_positions: BTreeMap::new(),
             search_history: Vec::new(),
+            recent_locations: Vec::new(),
             scope_presets: Vec::new(),
             game_profiles: Vec::new(),
             favorite_palettes: Vec::new(),
@@ -1882,6 +1885,21 @@ pub fn serialize_ini(config: &AppConfig) -> String {
         }
     }
 
+    let clean_recents: Vec<Location> = config
+        .recent_locations
+        .iter()
+        .filter_map(|loc| sanitize_last_dest_location(Some(loc.clone())))
+        .take(15)
+        .collect();
+    if !clean_recents.is_empty() {
+        out.push_str("\n[Recents]\n");
+        for (idx, loc) in clean_recents.iter().enumerate() {
+            if let Ok(loc_json) = serde_json::to_string(loc) {
+                out.push_str(&format!("Item{}={}\n", idx, sanitize_ini_value(&loc_json)));
+            }
+        }
+    }
+
     for (idx, item) in config.search_history.iter().enumerate() {
         out.push_str(&format!("\n[SearchHistory.{}]\n", idx));
         out.push_str(&format!("Id={}\n", sanitize_ini_value(&item.id)));
@@ -2411,6 +2429,29 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                 }
             }
         }
+    }
+
+    // Parse [Recents]
+    if let Some(entries) = sections.get("Recents") {
+        let mut recents_indexed: Vec<(usize, Location)> = Vec::new();
+        for (k, v) in entries {
+            if let Some(idx_str) = k.strip_prefix("Item") {
+                if let Ok(idx) = idx_str.parse::<usize>() {
+                    if let Some(clean_loc) = serde_json::from_str::<Location>(v)
+                        .ok()
+                        .and_then(|loc| sanitize_last_dest_location(Some(loc)))
+                    {
+                        recents_indexed.push((idx, clean_loc));
+                    }
+                }
+            }
+        }
+        recents_indexed.sort_by_key(|(idx, _)| *idx);
+        cfg.recent_locations = recents_indexed
+            .into_iter()
+            .map(|(_, loc)| loc)
+            .take(15)
+            .collect();
     }
 
     // Parse indexed sections sorted numerically by N
@@ -3115,6 +3156,15 @@ mod tests {
                 ]),
             },
             pip_positions: BTreeMap::new(),
+            recent_locations: vec![
+                Location::Dir {
+                    path: r"C:\Games\RA2".to_string(),
+                },
+                Location::Mix {
+                    root_path: r"C:\Games\RA2\ra2.mix".to_string(),
+                    nested_chain: vec![],
+                },
+            ],
             search_history: vec![SearchHistoryItem {
                 id: "h1".to_string(),
                 query: "mtnk*.vxl; rules=1.ini".to_string(),
@@ -3345,6 +3395,7 @@ mod tests {
         assert_eq!(parsed.prefs.show_type_bag, true);
         assert_eq!(parsed.prefs.new_tab_mode, "custom");
         assert_eq!(parsed.prefs.new_tab_custom_dir, r"D:\Mods\TS");
+        assert_eq!(parsed.recent_locations.len(), 2);
         assert_eq!(parsed.prefs.show_offset, true);
         assert_eq!(parsed.prefs.show_inspector, false);
         assert_eq!(parsed.prefs.inspector_width, Some(420));

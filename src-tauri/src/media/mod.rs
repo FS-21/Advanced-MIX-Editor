@@ -18,6 +18,7 @@ pub mod video;
 pub mod vpl;
 pub mod vxl;
 pub mod vxl_normals;
+pub mod wsa;
 
 use std::fs::File;
 use std::io::{ErrorKind, Read};

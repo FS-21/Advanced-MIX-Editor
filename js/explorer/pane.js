@@ -27,6 +27,7 @@ import {
     getEffectiveClipboardSummary,
     formatBytes,
     formatDate,
+    recordRecentLocation,
     savePersistedState
 } from '../core/state.js';
 import {
@@ -2953,11 +2954,14 @@ export async function loadPaneLocation(pane, location, options = {}) {
             pane.history[pane.historyIndex] = cloneLocation(pane.location);
         }
 
-        // Persist last visited disk directory & open tab session into Advanced-MIX-Editor.ini
+        // Persist last visited disk directory, recent locations & open tab session into Advanced-MIX-Editor.ini
         if (pane.location && pane.location.kind === 'dir' && pane.location.path) {
             state.lastDir = pane.location.path;
         }
         if (!skipPersist) {
+            if (pane.location) {
+                recordRecentLocation(pane.location);
+            }
             savePersistedState();
         }
 

@@ -46,6 +46,8 @@ pub enum ShpFormat {
     Td,
     /// Dune II v1.00 / v1.07 (Read-Only).
     Dune2,
+    /// Westwood Studios Animation `.wsa` (Dune II / TD / RA1, Read-Only).
+    Wsa,
 }
 
 /// Per-frame compression encoding recorded in an SHP file.
@@ -1901,6 +1903,9 @@ pub fn encode_shp(
         ShpFormat::Dune2 => Err(AmeError::UnsupportedFormat(
             "Dune II SHP format is read-only and cannot be encoded".to_string(),
         )),
+        ShpFormat::Wsa => Err(AmeError::UnsupportedFormat(
+            "WSA animation format is read-only and cannot be encoded".to_string(),
+        )),
     }
 }
 
@@ -2272,9 +2277,10 @@ pub fn build_shp_info(
         ShpFormat::Ts => "SHP (TS / RA2 / YR)".to_string(),
         ShpFormat::Td => "SHP (TD / RA1)".to_string(),
         ShpFormat::Dune2 => "SHP (Dune II — Read-Only)".to_string(),
+        ShpFormat::Wsa => "WSA (Westwood Animation — Read-Only)".to_string(),
     };
     let effective_hint = game_hint.or(match doc.format {
-        ShpFormat::Td | ShpFormat::Dune2 => Some("td"),
+        ShpFormat::Td | ShpFormat::Dune2 | ShpFormat::Wsa => Some("td"),
         ShpFormat::Ts => Some("ts"),
     });
 
@@ -2301,7 +2307,7 @@ pub fn build_shp_info(
     ShpInfo {
         format: doc.format,
         format_label,
-        read_only: doc.format == ShpFormat::Dune2,
+        read_only: matches!(doc.format, ShpFormat::Dune2 | ShpFormat::Wsa),
         width: doc.width,
         height: doc.height,
         frame_count: doc.frames.len(),

@@ -4231,5 +4231,13 @@ export const LOCALE_FR = {
   "txted_filter_copied_toast": "{{count}} ligne(s) filtrée(s) copiée(s) dans le presse-papiers.",
   "txted_filter_ctx_jump": "Aller à cette ligne (Ligne {{line}})",
   "txted_filter_ctx_copy_line": "Copier cette ligne",
-  "txted_filter_ctx_copy_all": "Copier toutes les lignes filtrées ({{count}})"
+  "txted_filter_ctx_copy_all": "Copier toutes les lignes filtrées ({{count}})",
+  "wsa_embedded_pal_name": "Palette WSA intégrée",
+  "wsa_ctx_menu": "Animation WSA",
+  "menu_recents": "Emplacements récents",
+  "tt_menu_recents": "Emplacements récents\nRouvrir les dossiers, archives MIX et banques BAG récemment visités.",
+  "menu_recents_empty": "Aucun emplacement récent",
+  "tt_menu_recent_item": "{{path}}\nClic pour ouvrir dans le panneau actif · Ctrl+Clic ou clic milieu pour un nouvel onglet.",
+  "menu_recents_clear": "Effacer les récents",
+  "dlg_sc_delete_silent": "Supprimer sans confirmation"
 };

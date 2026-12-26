@@ -176,6 +176,7 @@ pub struct ShpSession {
     pub file_name: String,
     pub source_location_key: Option<String>,
     pub game_hint: Option<String>,
+    pub embedded_palette: Option<Vec<[u8; 3]>>,
     pub undo_stack: Vec<ShpDocument>,
     pub redo_stack: Vec<ShpDocument>,
 }
@@ -3389,6 +3390,7 @@ mod tests {
                 file_name: format!("s{seq}.shp"),
                 source_location_key: None,
                 game_hint: None,
+                embedded_palette: None,
                 undo_stack: Vec::new(),
                 redo_stack: Vec::new(),
             };

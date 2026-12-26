@@ -2,7 +2,7 @@
  * Advanced MIX Editor — Shared Constants & FS-21 SVG Icon Library
  */
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 export const APP_NAME = 'Advanced MIX Editor';
 
 export const GITHUB_REPO_SLUG = 'FS-21/Advanced-MIX-Editor';
@@ -33,6 +33,8 @@ export const CSF_EXTENSIONS = new Set(['csf']);
 export const VIDEO_EXTENSIONS = new Set(['bik', 'bk2', 'vqa', 'avi', 'mp4', 'm4v', 'webm', 'mkv']);
 
 export const SHP_EXTENSIONS = new Set(['shp']);
+
+export const WSA_EXTENSIONS = new Set(['wsa']);
 
 export const VXL_EXTENSIONS = new Set(['vxl']);
 

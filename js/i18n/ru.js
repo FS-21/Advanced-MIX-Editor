@@ -4227,5 +4227,13 @@ export const LOCALE_RU = {
   "txted_filter_copied_toast": "Скопировано отфильтрованных строк: {{count}}.",
   "txted_filter_ctx_jump": "Перейти к этой строке (Строка {{line}})",
   "txted_filter_ctx_copy_line": "Копировать эту строку",
-  "txted_filter_ctx_copy_all": "Копировать все отфильтрованные строки ({{count}})"
+  "txted_filter_ctx_copy_all": "Копировать все отфильтрованные строки ({{count}})",
+  "wsa_embedded_pal_name": "Встроенная палитра WSA",
+  "wsa_ctx_menu": "Анимация WSA",
+  "menu_recents": "Недавние места",
+  "tt_menu_recents": "Недавние места\nПовторно открыть недавно посещённые папки, архивы MIX и банки BAG.",
+  "menu_recents_empty": "Нет недавних мест",
+  "tt_menu_recent_item": "{{path}}\nКлик — открыть в активной панели · Ctrl+Клик или СКМ — в новой вкладке.",
+  "menu_recents_clear": "Очистить недавние",
+  "dlg_sc_delete_silent": "Удалить без подтверждения"
 };

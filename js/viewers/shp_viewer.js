@@ -8,6 +8,7 @@
 import {
     ICONS,
     SHP_EXTENSIONS,
+    WSA_EXTENSIONS,
     SHP_FPS_PRESETS,
     SHP_REMAP_SWATCHES
 } from '../core/constants.js';
@@ -417,12 +418,38 @@ function _shpvSplitStem(name) {
     return dot > 0 ? s.slice(0, dot) : s;
 }
 
+function _shpvIsWsaEntry(entry, pane = null) {
+    if (!entry || entry.isDir) return false;
+    if (pane && isBagLocation(pane.location)) return false;
+    const ft = String(entry.fileType || '').toUpperCase();
+    if (ft === 'WSA') return true;
+    return WSA_EXTENSIONS.has(_shpvExtNoDot(entry.name));
+}
+
 function _shpvIsShpEntry(entry, pane = null) {
     if (!entry || entry.isDir) return false;
     if (pane && isBagLocation(pane.location)) return false;
     const ft = String(entry.fileType || '').toUpperCase();
-    if (ft === 'SHP') return true;
-    return SHP_EXTENSIONS.has(_shpvExtNoDot(entry.name));
+    if (ft === 'SHP' || ft === 'WSA') return true;
+    const ext = _shpvExtNoDot(entry.name);
+    return SHP_EXTENSIONS.has(ext) || WSA_EXTENSIONS.has(ext);
+}
+
+function _shpvMakeEmbeddedWsaPalette(info, entryName = '') {
+    if (!info || !Array.isArray(info.embeddedPaletteRgb8) || info.embeddedPaletteRgb8.length === 0) {
+        return null;
+    }
+    const colors = _shpvNormalizeColors256(info.embeddedPaletteRgb8);
+    return {
+        id: '__wsa_embedded__',
+        name: t('wsa_embedded_pal_name'),
+        originKind: 'embedded',
+        originLabel: 'WSA',
+        fullPathTooltip: entryName ? `${entryName} (${t('wsa_embedded_pal_name')})` : t('wsa_embedded_pal_name'),
+        target: null,
+        colorsRgb8: colors,
+        previewStrip: _shpvSampleStripColors(colors, 32)
+    };
 }
 
 function _shpvIsConvertibleImageEntry(entry, pane = null) {
@@ -684,6 +711,7 @@ function _shpvFormatShortBadge(info) {
     if (f === 'ts') return 'SHP TS';
     if (f === 'td') return 'SHP TD';
     if (f === 'dune2') return 'Dune II';
+    if (f === 'wsa') return 'WSA';
     return (info && info.formatLabel) ? String(info.formatLabel) : 'SHP';
 }
 
@@ -694,6 +722,7 @@ function _shpvDefaultOutputFormatForPane(pane) {
 }
 
 function _shpvHasShadowHalf(info) {
+    if (String(info && info.format || '').toLowerCase() === 'wsa') return false;
     const n = Number(info && info.frameCount) || 0;
     return n >= 2 && (n % 2 === 0);
 }
@@ -1081,6 +1110,13 @@ async function _shpvDiscoverPalettesForPane(pane, forceRefresh = false) {
 }
 
 async function _shpvTryLoadPaletteColors(palSource) {
+    if (palSource && palSource.originKind === 'embedded' && Array.isArray(palSource.colorsRgb8) && palSource.colorsRgb8.length > 0) {
+        const colors = _shpvNormalizeColors256(palSource.colorsRgb8);
+        if (!Array.isArray(palSource.previewStrip) || palSource.previewStrip.length === 0) {
+            palSource.previewStrip = _shpvSampleStripColors(colors, 32);
+        }
+        return colors;
+    }
     if (!palSource || !palSource.target) {
         return null;
     }
@@ -1122,6 +1158,7 @@ async function _shpvLoadPaletteColors(palSource) {
 }
 
 function _shpvOriginRank(originKind) {
+    if (originKind === 'embedded') return -1;
     if (originKind === 'currentMix' || originKind === 'currentDir') return 0;
     if (originKind === 'parentMix') return 1;
     if (originKind === 'siblingMix') return 2;
@@ -1482,11 +1519,13 @@ async function _shpvOpenPalettePopover(anchorEl, ctx) {
 
     const getFiltered = () => {
         const favKeys = new Set((state.favoritePalettes || []).map((f) => _shpvTargetKey(f.target)));
-        return _shpvDiscoveredPalettes.filter((p) => {
+        const emb = (ctx && typeof ctx.getEmbeddedPalette === 'function') ? ctx.getEmbeddedPalette() : null;
+        const pool = emb ? [emb, ..._shpvDiscoveredPalettes] : _shpvDiscoveredPalettes;
+        return pool.filter((p) => {
             if (scopeTab === 'favorites') {
                 if (!favKeys.has(_shpvTargetKey(p.target))) return false;
             } else if (scopeTab === 'context') {
-                if (!_SHPV_CONTEXT_ORIGIN_KINDS.has(p.originKind)) return false;
+                if (p.originKind !== 'embedded' && !_SHPV_CONTEXT_ORIGIN_KINDS.has(p.originKind)) return false;
             } else if (scopeTab === 'profile') {
                 if (p.originKind !== 'profile') return false;
             } else if (scopeTab === 'builtin') {
@@ -1902,10 +1941,16 @@ async function _shpvWithTransientSession(pane, entry, fn) {
         sessionId = opened && opened.sessionId ? String(opened.sessionId) : null;
         const info = opened && opened.info ? opened.info : null;
         if (!sessionId || !info) throw new Error(t('shp_load_error'));
-        const palettes = await _shpvDiscoverPalettesForPane(pane);
-        const resolvedPal = await _shpvResolveInitialPaletteAndColors(palettes, info.suggestedPaletteHint, pane, entry.name, { consumeExplicit: false });
-        const activePalette = resolvedPal.palette;
-        const paletteColorsRgb8 = resolvedPal.colors;
+        const discPalettes = await _shpvDiscoverPalettesForPane(pane);
+        const embeddedPal = _shpvMakeEmbeddedWsaPalette(info, entry.name);
+        const palettes = embeddedPal ? [embeddedPal, ...discPalettes] : discPalettes;
+        let activePalette = embeddedPal;
+        let paletteColorsRgb8 = embeddedPal ? embeddedPal.colorsRgb8 : null;
+        if (!activePalette) {
+            const resolvedPal = await _shpvResolveInitialPaletteAndColors(palettes, info.suggestedPaletteHint, pane, entry.name, { consumeExplicit: false });
+            activePalette = resolvedPal.palette;
+            paletteColorsRgb8 = resolvedPal.colors;
+        }
         await fn({
             sessionId,
             info,
@@ -2232,6 +2277,7 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
     }
 
     let palettes = [];
+    let embeddedPal = null;
     let activePalette = null;
     let paletteColorsRgb8 = _shpvBuildGrayscalePalette();
     let hoverPaletteColors = null;
@@ -2248,11 +2294,19 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
             closeSessionOnce();
             return;
         }
-        palettes = discList;
+        embeddedPal = _shpvMakeEmbeddedWsaPalette(info, entry.name);
+        palettes = embeddedPal ? [embeddedPal, ...discList] : discList;
         clipSummary = clip || null;
-        const resolvedPal = await _shpvResolveInitialPaletteAndColors(palettes, info.suggestedPaletteHint, pane, entry.name, { consumeExplicit: !rec.isPip });
-        activePalette = resolvedPal.palette;
-        paletteColorsRgb8 = resolvedPal.colors;
+        const tabForPin = getActiveTab();
+        const hasPinnedPal = Boolean(tabForPin && tabForPin.kind === 'explorer' && tabForPin.pinnedPalette);
+        if (embeddedPal && !hasPinnedPal) {
+            activePalette = embeddedPal;
+            paletteColorsRgb8 = embeddedPal.colorsRgb8;
+        } else {
+            const resolvedPal = await _shpvResolveInitialPaletteAndColors(palettes, info.suggestedPaletteHint, pane, entry.name, { consumeExplicit: !rec.isPip });
+            activePalette = resolvedPal.palette;
+            paletteColorsRgb8 = resolvedPal.colors;
+        }
         if (isStale()) {
             closeSessionOnce();
             return;
@@ -3431,15 +3485,17 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
             await _shpvDiscoverPalettesForPane(pane);
         }
         if (isStale()) return;
-        if (_shpvDiscoveredPalettes.length === 0) {
+        const pool = embeddedPal ? [embeddedPal, ..._shpvDiscoveredPalettes] : _shpvDiscoveredPalettes;
+        if (pool.length === 0) {
             showNotification(t('mv_cycle_no_palettes'), 'info', 2500);
             return;
         }
-        const curKey = activePalette ? _shpvTargetKey(activePalette.target) : '';
-        let idx = _shpvDiscoveredPalettes.findIndex((p) => _shpvTargetKey(p.target) === curKey);
-        idx = idx < 0 ? 0 : ((idx + delta) % _shpvDiscoveredPalettes.length + _shpvDiscoveredPalettes.length) % _shpvDiscoveredPalettes.length;
-        const nextPal = _shpvDiscoveredPalettes[idx];
-        if (!rec.isPip) {
+        const palMatchKey = (p) => (p && p.originKind === 'embedded' ? '__wsa_embedded__' : _shpvTargetKey(p && p.target));
+        const curKey = activePalette ? palMatchKey(activePalette) : '';
+        let idx = pool.findIndex((p) => palMatchKey(p) === curKey);
+        idx = idx < 0 ? 0 : ((idx + delta) % pool.length + pool.length) % pool.length;
+        const nextPal = pool[idx];
+        if (!rec.isPip && nextPal.originKind !== 'embedded') {
             _shpvRememberUserPalette(pane, nextPal);
             const tab = getActiveTab();
             if (tab && tab.kind === 'explorer' && tab.pinnedPalette) {
@@ -3458,6 +3514,7 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
         getInfo: () => info,
         getCurrentFrame: () => currentFrame,
         getSelectedSet: () => selectedSet,
+        getEmbeddedPalette: () => embeddedPal,
         getActivePalette: () => activePalette,
         getPaletteColors: () => paletteColorsRgb8,
         getRemapRgb: () => _shpvGetRemapRgb(activeRemapId),
@@ -4384,57 +4441,71 @@ export function registerShpViewer() {
             if (shpSelected.length > 0 && shpSelected.length === selectedEntries.length) {
                 if (shpSelected.length === 1) {
                     const ent = shpSelected[0];
-                    return [{
-                        label: t('shp_ctx_menu'),
-                        icon: 'layers',
-                        children: [
+                    const isWsa = _shpvIsWsaEntry(ent, pane);
+                    const children = [];
+                    if (!isWsa) {
+                        children.push(
                             {
                                 label: t('shp_ctx_edit'),
                                 icon: 'edit',
                                 onClick: () => _shpvOpenEditorForEntry(pane, ent)
                             },
-                            { type: 'separator' },
-                            {
-                                label: t('shp_ctx_export_frames'),
-                                icon: 'download',
-                                onClick: () => _shpvWithTransientSession(pane, ent, (s) => _shpvRunExportFrames({
-                                    pane, entry: ent, ...s
-                                }))
-                            },
-                            {
-                                label: t('shp_ctx_export_sheet'),
-                                icon: 'grid',
-                                onClick: () => _shpvWithTransientSession(pane, ent, (s) => _shpvRunExportSpriteSheet({
-                                    pane, entry: ent, ...s
-                                }))
-                            },
-                            {
-                                label: t('shp_ctx_export_gif'),
-                                icon: 'film',
-                                onClick: () => _shpvWithTransientSession(pane, ent, (s) => _shpvRunExportGif({
-                                    pane, entry: ent, ...s, defaultFps: _shpvUiPrefs.fps
-                                }))
-                            },
+                            { type: 'separator' }
+                        );
+                    }
+                    children.push(
+                        {
+                            label: t('shp_ctx_export_frames'),
+                            icon: 'download',
+                            onClick: () => _shpvWithTransientSession(pane, ent, (s) => _shpvRunExportFrames({
+                                pane, entry: ent, ...s
+                            }))
+                        },
+                        {
+                            label: t('shp_ctx_export_sheet'),
+                            icon: 'grid',
+                            onClick: () => _shpvWithTransientSession(pane, ent, (s) => _shpvRunExportSpriteSheet({
+                                pane, entry: ent, ...s
+                            }))
+                        },
+                        {
+                            label: t('shp_ctx_export_gif'),
+                            icon: 'film',
+                            onClick: () => _shpvWithTransientSession(pane, ent, (s) => _shpvRunExportGif({
+                                pane, entry: ent, ...s, defaultFps: _shpvUiPrefs.fps
+                            }))
+                        }
+                    );
+                    if (!isWsa) {
+                        children.push(
                             { type: 'separator' },
                             {
                                 label: t('shp_ctx_convert_single'),
                                 icon: 'layers',
                                 onClick: () => _shpvRunBatchConvertAction(pane, shpSelected)
                             }
+                        );
+                    }
+                    return [{
+                        label: isWsa ? t('wsa_ctx_menu') : t('shp_ctx_menu'),
+                        icon: isWsa ? 'film' : 'layers',
+                        children
+                    }];
+                }
+                const convertibleShps = shpSelected.filter((e) => !_shpvIsWsaEntry(e, pane));
+                if (convertibleShps.length === shpSelected.length) {
+                    return [{
+                        label: t('shp_ctx_menu'),
+                        icon: 'layers',
+                        children: [
+                            {
+                                label: t('shp_ctx_convert_batch', { count: shpSelected.length }),
+                                icon: 'layers',
+                                onClick: () => _shpvRunBatchConvertAction(pane, shpSelected)
+                            }
                         ]
                     }];
                 }
-                return [{
-                    label: t('shp_ctx_menu'),
-                    icon: 'layers',
-                    children: [
-                        {
-                            label: t('shp_ctx_convert_batch', { count: shpSelected.length }),
-                            icon: 'layers',
-                            onClick: () => _shpvRunBatchConvertAction(pane, shpSelected)
-                        }
-                    ]
-                }];
             }
 
             const imgSelected = selectedEntries.filter((e) => _shpvIsConvertibleImageEntry(e, pane));

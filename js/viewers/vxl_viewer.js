@@ -5205,6 +5205,13 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     );
     const hvaSecToolsPrefs = _vxlvReadSectionToolsPrefs();
     const hiddenCompanionParts = new Set();
+    if (isPaired && pairedAssembly && Array.isArray(pairedAssembly.parts)) {
+        pairedAssembly.parts.forEach((pt, pIdx) => {
+            if (pIdx !== pairedPartIndex && pt && pt.defaultVisible === false) {
+                hiddenCompanionParts.add(pIdx);
+            }
+        });
+    }
     const companionOpacityModes = new Map();
 
     // In-memory animation model: frames x sections of row-major 3x4 matrices, plus editable section names.

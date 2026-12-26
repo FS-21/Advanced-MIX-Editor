@@ -1628,7 +1628,7 @@ export async function renameSelected(pane) {
     }
 }
 
-export async function deleteSelected(pane) {
+export async function deleteSelected(pane, { skipConfirm = false } = {}) {
     if (!pane || !pane.location) return null;
     const selected = getSelectedEntries(pane);
     if (selected.length === 0) {
@@ -1638,13 +1638,15 @@ export async function deleteSelected(pane) {
 
     const inMix = isMixLocation(pane.location);
     const inBag = isBagLocation(pane.location);
-    const confirmed = await showConfirmDeleteDialog({
-        count: selected.length,
-        names: selected.map((e) => e.name),
-        isMix: inMix || inBag,
-        location: pane.location
-    });
-    if (!confirmed) return null;
+    if (!skipConfirm) {
+        const confirmed = await showConfirmDeleteDialog({
+            count: selected.length,
+            names: selected.map((e) => e.name),
+            isMix: inMix || inBag,
+            location: pane.location
+        });
+        if (!confirmed) return null;
+    }
 
     if (inBag) {
         const entryNames = selected.map((e) => String(e.name || '')).filter(Boolean);

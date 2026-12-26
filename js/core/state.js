@@ -65,6 +65,7 @@ export const state = {
         tabs: []
     },
     searchHistory: [],
+    recentLocations: [],
     scopePresets: [],
     gameProfiles: [],
     favoritePalettes: [],
@@ -328,6 +329,35 @@ export function normalizeNewTabMode(raw) {
     if (m === 'activedir' || m === 'active_dir') return 'activeDir';
     if (m === 'custom') return 'custom';
     return 'exeDir';
+}
+
+const _STATE_MAX_RECENTS = 15;
+
+export function recordRecentLocation(loc) {
+    const clean = _stateSanitizeRememberedDest(loc);
+    if (!clean) return;
+    const key = locationKey(clean);
+    if (!key) return;
+    const list = Array.isArray(state.recentLocations) ? state.recentLocations : [];
+    const next = [clean];
+    for (let i = 0; i < list.length && next.length < _STATE_MAX_RECENTS; i++) {
+        const cur = _stateSanitizeRememberedDest(list[i]);
+        if (!cur) continue;
+        if (locationKey(cur) === key) continue;
+        next.push(cur);
+    }
+    state.recentLocations = next;
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('ame:recents-changed'));
+    }
+}
+
+export function clearRecentLocations() {
+    state.recentLocations = [];
+    savePersistedState(true);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('ame:recents-changed'));
+    }
 }
 
 const _STATE_IMAGE_TYPES = new Set([
@@ -1035,6 +1065,10 @@ function _stateBuildConfigPayload() {
         },
         shortcuts: _stateSanitizeShortcuts(state.shortcuts),
         pip: cleanPip,
+        recentLocations: (Array.isArray(state.recentLocations) ? state.recentLocations : [])
+            .map(_stateSanitizeRememberedDest)
+            .filter(Boolean)
+            .slice(0, _STATE_MAX_RECENTS),
         searchHistory: cleanHistory,
         scopePresets: cleanPresets,
         gameProfiles: cleanProfiles,
@@ -1355,6 +1389,23 @@ function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
         state.prefs.pip.text = clampPip(rawPipLoad.text, 4);
         state.prefs.pip.hex = clampPip(rawPipLoad.hex, 2);
         state.prefs.pip.archive = clampPip(rawPipLoad.archive, 2);
+    }
+
+    if (Array.isArray(cfg.recentLocations)) {
+        const seenRec = new Set();
+        const cleanedRec = [];
+        for (let i = 0; i < cfg.recentLocations.length && cleanedRec.length < _STATE_MAX_RECENTS; i++) {
+            const loc = _stateSanitizeRememberedDest(cfg.recentLocations[i]);
+            if (!loc) continue;
+            const k = locationKey(loc);
+            if (!k || seenRec.has(k)) continue;
+            seenRec.add(k);
+            cleanedRec.push(loc);
+        }
+        state.recentLocations = cleanedRec;
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('ame:recents-changed'));
+        }
     }
 
     if (Array.isArray(cfg.searchHistory)) {

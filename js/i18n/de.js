@@ -4227,5 +4227,13 @@ export const LOCALE_DE = {
   "txted_filter_copied_toast": "{{count}} gefilterte Zeile(n) in die Zwischenablage kopiert.",
   "txted_filter_ctx_jump": "Zu dieser Zeile springen (Zeile {{line}})",
   "txted_filter_ctx_copy_line": "Diese Zeile kopieren",
-  "txted_filter_ctx_copy_all": "Alle gefilterten Zeilen kopieren ({{count}})"
+  "txted_filter_ctx_copy_all": "Alle gefilterten Zeilen kopieren ({{count}})",
+  "wsa_embedded_pal_name": "Eingebettete WSA-Palette",
+  "wsa_ctx_menu": "WSA-Animation",
+  "menu_recents": "Zuletzt geöffnet",
+  "tt_menu_recents": "Zuletzt geöffnet\nKürzlich besuchte Ordner, MIX-Archive und BAG-Audiobanken erneut öffnen.",
+  "menu_recents_empty": "Keine kürzlichen Orte",
+  "tt_menu_recent_item": "{{path}}\nKlick zum Öffnen im aktiven Bereich · Strg+Klick oder Mittelklick für neuen Tab.",
+  "menu_recents_clear": "Verlauf leeren",
+  "dlg_sc_delete_silent": "Ohne Bestätigung löschen"
 };

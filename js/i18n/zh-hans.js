@@ -4227,5 +4227,13 @@ export const LOCALE_ZH_HANS = {
   "txted_filter_copied_toast": "已复制 {{count}} 行筛选结果到剪贴板。",
   "txted_filter_ctx_jump": "跳转到此行（第 {{line}} 行）",
   "txted_filter_ctx_copy_line": "复制此行",
-  "txted_filter_ctx_copy_all": "复制全部筛选行（{{count}}）"
+  "txted_filter_ctx_copy_all": "复制全部筛选行（{{count}}）",
+  "wsa_embedded_pal_name": "内嵌 WSA 调色板",
+  "wsa_ctx_menu": "WSA 动画",
+  "menu_recents": "最近位置",
+  "tt_menu_recents": "最近位置\n重新打开最近访问的文件夹、MIX 归档和 BAG 音频库。",
+  "menu_recents_empty": "暂无最近位置",
+  "tt_menu_recent_item": "{{path}}\n单击在当前窗格打开 · Ctrl+单击或中键在新标签页打开。",
+  "menu_recents_clear": "清除最近记录",
+  "dlg_sc_delete_silent": "直接删除（不确认）"
 };

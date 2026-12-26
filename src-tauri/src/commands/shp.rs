@@ -31,6 +31,7 @@ use crate::media::shp_resize::{
     ShpResizeAlgorithm,
 };
 use crate::media::video::encode_rgba_to_png;
+use crate::media::wsa::parse_wsa;
 use crate::media::{
     read_target_bytes, DecodedImage, ImageInfo, MediaSaveResult, MediaTarget, OutputImageFormat,
     PaletteApplyMode,
@@ -83,6 +84,8 @@ fn default_redmean_mode() -> PaletteApplyMode {
 pub struct ShpSessionInfo {
     #[serde(flatten)]
     pub info: ShpInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embedded_palette_rgb8: Option<Vec<[u8; 3]>>,
     pub can_undo: bool,
     pub can_redo: bool,
 }
@@ -327,6 +330,11 @@ fn ensure_writable_format(fmt: ShpFormat) -> AmeResult<()> {
             "Dune II SHP files are read-only and cannot be modified or saved directly. Export or convert to SHP (TS/RA2/YR) or SHP (TD/RA1) instead.".to_string(),
         ));
     }
+    if fmt == ShpFormat::Wsa {
+        return Err(AmeError::UnsupportedFormat(
+            "WSA animations are read-only and cannot be modified or saved directly. Export frames as PNG, Sprite Sheet, or GIF instead.".to_string(),
+        ));
+    }
     Ok(())
 }
 
@@ -339,6 +347,7 @@ fn build_session_info(session: &ShpSession) -> ShpSessionInfo {
     );
     ShpSessionInfo {
         info,
+        embedded_palette_rgb8: session.embedded_palette.clone(),
         can_undo: !session.undo_stack.is_empty(),
         can_redo: !session.redo_stack.is_empty(),
     }
@@ -1556,7 +1565,7 @@ fn should_update_shp_session_after_save(
     dest_location_key: Option<&str>,
     res: &MediaSaveResult,
 ) -> bool {
-    if sess.doc.format == ShpFormat::Dune2 {
+    if matches!(sess.doc.format, ShpFormat::Dune2 | ShpFormat::Wsa) {
         return false;
     }
     let committed = res
@@ -1590,7 +1599,28 @@ pub async fn open_shp_session(
         let source_location_key = shp_target_parent_identity_key(&target);
         let bytes = read_target_bytes(&target, MAX_SHP_READ_BYTES)?;
         let file_size = bytes.len() as u64;
-        let doc = detect_and_parse_shp(&bytes)?;
+        let is_wsa_ext = Path::new(&file_name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("wsa"))
+            .unwrap_or(false);
+        let (doc, embedded_palette) = if is_wsa_ext {
+            match parse_wsa(&bytes) {
+                Ok(parsed) => (parsed.doc, parsed.embedded_palette),
+                Err(wsa_err) => match detect_and_parse_shp(&bytes) {
+                    Ok(shp_doc) => (shp_doc, None),
+                    Err(_) => return Err(wsa_err),
+                },
+            }
+        } else {
+            match detect_and_parse_shp(&bytes) {
+                Ok(shp_doc) => (shp_doc, None),
+                Err(shp_err) => match parse_wsa(&bytes) {
+                    Ok(parsed) => (parsed.doc, parsed.embedded_palette),
+                    Err(_) => return Err(shp_err),
+                },
+            }
+        };
 
         let session = ShpSession {
             doc,
@@ -1598,6 +1628,7 @@ pub async fn open_shp_session(
             file_name,
             source_location_key,
             game_hint,
+            embedded_palette,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         };
@@ -2933,6 +2964,7 @@ mod tests {
             file_name: "mtnk.shp".to_string(),
             source_location_key: Some("dir:c:/mods".to_string()),
             game_hint: Some("ra2".to_string()),
+            embedded_palette: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         };
@@ -3049,6 +3081,7 @@ mod tests {
             file_name: "mtnk.shp".to_string(),
             source_location_key: loc.map(|s| s.to_string()),
             game_hint: Some("ra2".to_string()),
+            embedded_palette: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         };

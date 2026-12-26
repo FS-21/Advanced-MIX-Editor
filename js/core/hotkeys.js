@@ -43,6 +43,7 @@ export const HOTKEY_DEFINITIONS = Object.freeze([
     Object.freeze({ id: 'duplicate', section: 'edit', labelKey: 'dlg_sc_duplicate', defaultCombo: 'Ctrl+D' }),
     Object.freeze({ id: 'rename', section: 'edit', labelKey: 'dlg_sc_rename', defaultCombo: 'F2' }),
     Object.freeze({ id: 'delete', section: 'edit', labelKey: 'dlg_sc_delete', defaultCombo: 'Delete' }),
+    Object.freeze({ id: 'delete-silent', section: 'edit', labelKey: 'dlg_sc_delete_silent', defaultCombo: 'Shift+Delete' }),
     Object.freeze({ id: 'select-all', section: 'edit', labelKey: 'hk_act_select_all', defaultCombo: 'Ctrl+A' }),
     Object.freeze({ id: 'deselect-all', section: 'edit', labelKey: 'hk_act_deselect_all', defaultCombo: 'Escape' }),
 

@@ -1681,3 +1681,16 @@ input[type="number"]::-webkit-outer-spin-button {
     cursor: ew-resize;
     z-index: 2;
 }
+
+.menu-submenu-recents {
+    min-width: 240px;
+    max-width: 380px;
+}
+
+.menu-recent-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

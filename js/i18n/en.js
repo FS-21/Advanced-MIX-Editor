@@ -4228,5 +4228,13 @@ export const LOCALE_EN = {
     "txted_filter_copied_toast": "Copied {{count}} filtered line(s) to clipboard.",
     "txted_filter_ctx_jump": "Jump to this line (Line {{line}})",
     "txted_filter_ctx_copy_line": "Copy this line",
-    "txted_filter_ctx_copy_all": "Copy all filtered lines ({{count}})"
+    "txted_filter_ctx_copy_all": "Copy all filtered lines ({{count}})",
+    "wsa_embedded_pal_name": "Embedded WSA Palette",
+    "wsa_ctx_menu": "WSA Animation",
+    "menu_recents": "Recent Locations",
+    "tt_menu_recents": "Recent Locations\nReopen recently visited folders, MIX archives, and BAG audio banks.",
+    "menu_recents_empty": "No recent locations",
+    "tt_menu_recent_item": "{{path}}\nClick to open in active pane · Ctrl+Click or Middle-click for a new tab.",
+    "menu_recents_clear": "Clear Recent Locations",
+    "dlg_sc_delete_silent": "Delete without confirmation"
 };

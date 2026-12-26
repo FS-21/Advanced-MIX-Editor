@@ -65,8 +65,9 @@ pub struct DiscoveredVxlPart {
     pub name: String,
     pub origin_label: String,
     pub target: MediaTarget,
-    /// `true` for the primary target, body, turrets, barrels, and rotors;
-    /// `false` for optional damaged (`<base>w.vxl`) variants unless directly opened.
+    /// `true` for the opened primary target and (when opening a body) its turrets, barrels, and
+    /// rotors; `false` for damaged (`<base>w.vxl`) variants and for reference parts when opening a
+    /// non-body sub-part directly.
     pub default_visible: bool,
     pub hva: Option<DiscoveredCompanion>,
 }
@@ -1312,7 +1313,8 @@ pub fn discover_turret_offset(
 ///   - Looks up `<base>.vxl` as `parent_body` (never recurses `tur`+`tur`!).
 ///   - If `include_parent_body == false`, returns only the selected sub-part isolated.
 ///   - If `include_parent_body == true` and `parent_body` was found, assembles the entire unit
-///     around `base_stem` (keeping the opened sub-part `default_visible = true`).
+///     around `base_stem`, keeping only the opened sub-part `default_visible = true` and leaving
+///     all other reference parts unchecked (`default_visible = false`) by default.
 /// - Discovers `default_vpl` (`voxels.vpl`), `available_vpls`, and `available_hvas` across all
 ///   prioritized scopes (including hash-only MIX entries).
 pub fn discover_vxl_assembly(
@@ -1390,12 +1392,12 @@ pub fn discover_vxl_assembly(
                 name: body.name.clone(),
                 origin_label: body.origin_label.clone(),
                 target: body.target.clone(),
-                default_visible: true,
+                default_visible: false,
                 hva: body_hva,
             });
 
             let mut primary_inserted = false;
-            for (cand_name, role, default_vis) in subpart_candidates(&base_stem) {
+            for (cand_name, role, _default_vis) in subpart_candidates(&base_stem) {
                 let cand_stem = leaf_stem_lower(&cand_name);
                 if !seen_part_stems.insert(cand_stem.clone()) {
                     continue;
@@ -1417,7 +1419,7 @@ pub fn discover_vxl_assembly(
                         name: found.name,
                         origin_label: found.origin_label,
                         target: found.target,
-                        default_visible: default_vis,
+                        default_visible: false,
                         hva,
                     });
                 }
@@ -1801,11 +1803,15 @@ mod tests {
             Some("tanktur.hva")
         );
 
-        // Reverse open with include_parent_body = true assembles the entire unit.
+        // Reverse open with include_parent_body = true assembles the entire unit,
+        // keeping only the opened sub-part visible and reference parts unchecked by default.
         let full = discover_vxl_assembly(&tur_target, &loc, None, None, &[], true);
         assert_eq!(full.parts.len(), 8);
         assert_eq!(full.parts[0].name, "tank.vxl");
         assert_eq!(full.parts[0].role, VxlPartRole::Body);
+        for p in &full.parts {
+            assert_eq!(p.default_visible, p.name == "tanktur.vxl");
+        }
 
         // Opening damaged variant with include_parent_body = true keeps damaged part visible.
         let dmg_target = MediaTarget::Disk {

@@ -3,7 +3,7 @@
  * Global Keyboard Shortcuts, and Preferences Integration.
  */
 
-import { MIX_GAMES, GITHUB_REPO_URL } from './constants.js';
+import { MIX_GAMES, GITHUB_REPO_URL, ICONS } from './constants.js';
 import { api } from './native_bridge.js';
 import { checkForUpdates, openExternalUrl } from './update_checker.js';
 import { t } from '../i18n/index.js';
@@ -15,10 +15,12 @@ import {
 } from './hotkeys.js';
 import {
     state,
+    cloneLocation,
     isMixLocation,
     isBagLocation,
     getActiveTab,
     getActivePane,
+    clearRecentLocations,
     savePersistedState
 } from './state.js';
 import {
@@ -283,7 +285,7 @@ async function _menuOpenPreferences(initialTab = 'general') {
 }
 
 export async function dispatchAction(action) {
-    if (!action || action === 'new-menu' || action === 'col-type-menu') return;
+    if (!action || action === 'new-menu' || action === 'col-type-menu' || action === 'recents-menu') return;
     _menuCloseTopMenus();
 
     const tab = getActiveTab();
@@ -441,6 +443,9 @@ export async function dispatchAction(action) {
         case 'delete':
             if (pane) await deleteSelected(pane);
             break;
+        case 'delete-silent':
+            if (pane) await deleteSelected(pane, { skipConfirm: true });
+            break;
         case 'select-all':
             if (pane) selectAllInPane(pane);
             break;
@@ -575,6 +580,104 @@ export async function dispatchAction(action) {
 
         default:
             break;
+    }
+}
+
+/* ==========================================================================
+   FILE > RECENT LOCATIONS SUBMENU (#menuRecentsSubmenu)
+   ========================================================================== */
+
+function _menuRecentLeafLabel(loc) {
+    if (!loc || typeof loc !== 'object') return '';
+    if (isBagLocation(loc)) {
+        return String(loc.bagName || 'BAG');
+    }
+    if (isMixLocation(loc)) {
+        const rootRaw = String(loc.rootPath || '');
+        const rootBase = rootRaw.split(/[\\/]+/).filter(Boolean).pop() || rootRaw;
+        const chain = Array.isArray(loc.nestedChain) ? loc.nestedChain : [];
+        if (chain.length > 0) {
+            const tail = chain.map((s) => s.name || `0x${(Number(s.id) >>> 0).toString(16).toUpperCase().padStart(8, '0')}`).join(' › ');
+            return `${rootBase} › ${tail}`;
+        }
+        return rootBase;
+    }
+    const dirRaw = String(loc.path || '').replace(/[\\/]+$/, '');
+    if (!dirRaw) return String(loc.path || '');
+    if (/^[a-zA-Z]:$/.test(dirRaw)) return `${dirRaw}\\`;
+    const leaf = dirRaw.split(/[\\/]+/).filter(Boolean).pop();
+    return leaf || dirRaw;
+}
+
+function _menuRecentFullTooltip(loc) {
+    if (!loc || typeof loc !== 'object') return '';
+    if (isBagLocation(loc)) {
+        const parentTxt = loc.parent ? _menuRecentFullTooltip(loc.parent) : '';
+        return parentTxt ? `${parentTxt} › ${loc.bagName}` : String(loc.bagName || '');
+    }
+    if (isMixLocation(loc)) {
+        const chain = Array.isArray(loc.nestedChain) ? loc.nestedChain : [];
+        if (chain.length > 0) {
+            const tail = chain.map((s) => s.name || `0x${(Number(s.id) >>> 0).toString(16).toUpperCase().padStart(8, '0')}`).join(' › ');
+            return `${loc.rootPath} › ${tail}`;
+        }
+        return String(loc.rootPath || '');
+    }
+    return String(loc.path || '');
+}
+
+export function renderRecentsSubmenu() {
+    const submenu = document.getElementById('menuRecentsSubmenu');
+    if (!submenu) return;
+    const list = Array.isArray(state.recentLocations) ? state.recentLocations : [];
+    if (list.length === 0) {
+        submenu.innerHTML = `<div class="menu-action disabled"><span>${escapeHtml(t('menu_recents_empty'))}</span></div>`;
+        return;
+    }
+    const itemsHtml = list.map((loc, idx) => {
+        const label = _menuRecentLeafLabel(loc);
+        const fullPath = _menuRecentFullTooltip(loc);
+        const iconSvg = isBagLocation(loc)
+            ? (ICONS.audio || ICONS.mix || '')
+            : (isMixLocation(loc) ? (ICONS.mix || '') : (ICONS.folder || ''));
+        const badge = isBagLocation(loc)
+            ? 'BAG'
+            : (isMixLocation(loc) ? 'MIX' : '');
+        const tip = t('tt_menu_recent_item', { path: fullPath });
+        return `
+            <div class="menu-action menu-recent-item" data-recent-idx="${idx}" data-tooltip="${escapeHtml(tip)}">
+                <span class="menu-svg-icon">${iconSvg}</span>
+                <span class="menu-recent-label">${escapeHtml(label)}</span>
+                ${badge ? `<span class="shortcut">${badge}</span>` : ''}
+            </div>
+        `;
+    }).join('');
+    submenu.innerHTML = `
+        ${itemsHtml}
+        <div class="menu-divider"></div>
+        <div class="menu-action" data-recent-clear="1">
+            <span class="menu-svg-icon">${ICONS.trash || ''}</span>
+            <span>${escapeHtml(t('menu_recents_clear'))}</span>
+        </div>
+    `;
+    refreshTooltips(submenu);
+}
+
+function _menuOpenRecentLocation(loc, inNewTab) {
+    if (!loc) return;
+    const targetLoc = cloneLocation(loc);
+    if (!targetLoc) return;
+    _menuCloseTopMenus();
+    if (inNewTab) {
+        openNewExplorerTab(targetLoc, { activate: true, insertAfterActive: true });
+        return;
+    }
+    const tab = getActiveTab();
+    const pane = getActivePane(tab);
+    if (pane) {
+        loadPaneLocation(pane, targetLoc, { pushHistory: true });
+    } else {
+        openNewExplorerTab(targetLoc, { activate: true });
     }
 }
 
@@ -1056,6 +1159,11 @@ function _menuBindKeyboardShortcuts() {
             dispatchAction('rename');
             return;
         }
+        if (matchesHotkey('delete-silent', e)) {
+            e.preventDefault();
+            dispatchAction('delete-silent');
+            return;
+        }
         if (matchesHotkey('delete', e)) {
             e.preventDefault();
             dispatchAction('delete');
@@ -1193,6 +1301,44 @@ export function initMenuHandlers() {
 
     // Wire cascading top-menu submenus and all [data-action] controls in menus, toolbar, and inspector header
     initMenuSubmenus();
+    renderRecentsSubmenu();
+    window.addEventListener('ame:recents-changed', renderRecentsSubmenu);
+    const recentsSubmenu = document.getElementById('menuRecentsSubmenu');
+    if (recentsSubmenu) {
+        recentsSubmenu.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const clearEl = e.target.closest('[data-recent-clear]');
+            if (clearEl) {
+                clearRecentLocations();
+                _menuCloseTopMenus();
+                return;
+            }
+            const itemEl = e.target.closest('[data-recent-idx]');
+            if (!itemEl) return;
+            const idx = Number(itemEl.getAttribute('data-recent-idx'));
+            const loc = Array.isArray(state.recentLocations) ? state.recentLocations[idx] : null;
+            if (loc) {
+                _menuOpenRecentLocation(loc, e.ctrlKey || e.metaKey);
+            }
+        });
+        recentsSubmenu.addEventListener('auxclick', (e) => {
+            if (e.button !== 1) return;
+            const itemEl = e.target.closest('[data-recent-idx]');
+            if (!itemEl) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const idx = Number(itemEl.getAttribute('data-recent-idx'));
+            const loc = Array.isArray(state.recentLocations) ? state.recentLocations[idx] : null;
+            if (loc) {
+                _menuOpenRecentLocation(loc, true);
+            }
+        });
+    }
+    const recentsTrigger = document.querySelector('#mainMenu [data-submenu="recents-menu"]');
+    if (recentsTrigger) {
+        recentsTrigger.addEventListener('mouseenter', renderRecentsSubmenu);
+        recentsTrigger.addEventListener('focus', renderRecentsSubmenu);
+    }
     document.querySelectorAll('#mainMenu [data-action], #quickToolbar [data-action], #inspectorPipBtn[data-action], #inspectorCloseBtn[data-action]').forEach((el) => {
         el.addEventListener('click', (e) => {
             e.stopPropagation();

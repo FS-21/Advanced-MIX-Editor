@@ -26,6 +26,7 @@ use crate::state::{
 #[serde(rename_all = "camelCase")]
 pub struct InitialPathsResponse {
     pub default_dir: String,
+    pub exe_dir: Option<String>,
     pub drives: Vec<String>,
     pub cli_args: Vec<String>,
     pub file_associations_supported: bool,
@@ -105,13 +106,68 @@ fn resolve_default_dir(drives: &[String]) -> String {
         .unwrap_or_else(|| ".".to_string())
 }
 
+fn resolve_exe_dir() -> Option<String> {
+    let mut candidate: Option<PathBuf> = None;
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(appimage) = env::var("APPIMAGE") {
+            let p = PathBuf::from(appimage);
+            if let Some(parent) = p.parent() {
+                candidate = Some(parent.to_path_buf());
+            }
+        }
+    }
+
+    if candidate.is_none() {
+        if let Ok(exe) = env::current_exe() {
+            #[cfg(target_os = "macos")]
+            {
+                if let Some(macos_dir) = exe.parent() {
+                    if macos_dir.file_name().and_then(|n| n.to_str()) == Some("MacOS") {
+                        if let Some(contents_dir) = macos_dir.parent() {
+                            if contents_dir.file_name().and_then(|n| n.to_str()) == Some("Contents")
+                            {
+                                if let Some(bundle_dir) = contents_dir.parent() {
+                                    if bundle_dir
+                                        .extension()
+                                        .and_then(|e| e.to_str())
+                                        .map(|e| e.eq_ignore_ascii_case("app"))
+                                        .unwrap_or(false)
+                                    {
+                                        if let Some(bundle_parent) = bundle_dir.parent() {
+                                            candidate = Some(bundle_parent.to_path_buf());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if candidate.is_none() {
+                candidate = exe.parent().map(|p| p.to_path_buf());
+            }
+        }
+    }
+
+    let dir = candidate?;
+    if dir.is_dir() && fs::read_dir(&dir).is_ok() {
+        Some(strip_verbatim_prefix(&dir).to_string_lossy().to_string())
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 pub fn get_initial_paths() -> InitialPathsResponse {
     let drives = list_windows_drives();
     let default_dir = resolve_default_dir(&drives);
+    let exe_dir = resolve_exe_dir();
     let cli_args = crate::commands::updater::filter_internal_cli_args(env::args().skip(1));
     InitialPathsResponse {
         default_dir,
+        exe_dir,
         drives,
         cli_args,
         file_associations_supported: cfg!(any(target_os = "windows", target_os = "linux")),

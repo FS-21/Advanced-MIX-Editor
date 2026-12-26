@@ -4,7 +4,7 @@
 
 import { APP_NAME, APP_VERSION, MIX_GAMES } from '../core/constants.js';
 import { api } from '../core/native_bridge.js';
-import { state, normalizePathKey, savePersistedState } from '../core/state.js';
+import { state, normalizePathKey, normalizeNewTabMode, savePersistedState } from '../core/state.js';
 import {
     HOTKEY_SECTIONS,
     HOTKEY_DEFINITIONS,
@@ -715,10 +715,17 @@ export function showPreferencesDialog(options = {}) {
         : 'tab';
     const rawSessionMode = state.prefs ? String(state.prefs.sessionRestoreMode || '').trim().toLowerCase() : 'pinned';
     const sessionRestoreMode = (rawSessionMode === 'all' || rawSessionMode === 'clean') ? rawSessionMode : 'pinned';
+    const newTabMode = normalizeNewTabMode(state.prefs && state.prefs.newTabMode);
+    const newTabCustomDir = (state.prefs && typeof state.prefs.newTabCustomDir === 'string')
+        ? state.prefs.newTabCustomDir.trim()
+        : '';
     const showSplash = !state.prefs || state.prefs.showSplash !== false;
     const confirmDiskMove = !state.prefs || state.prefs.confirmDiskMove !== false;
     const checkUpdatesOnStartup = !state.prefs || state.prefs.checkUpdatesOnStartup !== false;
-    const showType = !state.prefs || state.prefs.showType !== false;
+    const showTypeDisk = !state.prefs || state.prefs.showTypeDisk !== false;
+    const showTypeMix = !state.prefs || state.prefs.showTypeMix !== false;
+    const showTypeMapPack = !state.prefs || state.prefs.showTypeMapPack !== false;
+    const showTypeBag = !state.prefs || state.prefs.showTypeBag !== false;
     const showIdHex = !state.prefs || state.prefs.showIdHex !== false;
     const showOffset = !!(state.prefs && state.prefs.showOffset);
     const pipPrefs = _pdlgEnsurePipPrefs();
@@ -843,6 +850,20 @@ export function showPreferencesDialog(options = {}) {
                             <span class="dlg-checkbox-hint" data-i18n="pref_session_restore_hint">${escapeHtml(t('pref_session_restore_hint'))}</span>
                         </div>
                         <div class="form-field-stack">
+                            <label for="selPrefNewTabMode" data-i18n="pref_new_tab_dir_label">${escapeHtml(t('pref_new_tab_dir_label'))}</label>
+                            <select id="selPrefNewTabMode" class="select-dark" data-i18n-tooltip="tt_pref_new_tab_dir" data-tooltip="${escapeHtml(t('tt_pref_new_tab_dir'))}">
+                                <option value="exeDir" ${newTabMode === 'exeDir' ? 'selected' : ''} data-i18n="pref_new_tab_dir_exe">${escapeHtml(t('pref_new_tab_dir_exe'))}</option>
+                                <option value="lastDir" ${newTabMode === 'lastDir' ? 'selected' : ''} data-i18n="pref_new_tab_dir_last">${escapeHtml(t('pref_new_tab_dir_last'))}</option>
+                                <option value="activeDir" ${newTabMode === 'activeDir' ? 'selected' : ''} data-i18n="pref_new_tab_dir_active">${escapeHtml(t('pref_new_tab_dir_active'))}</option>
+                                <option value="custom" ${newTabMode === 'custom' ? 'selected' : ''} data-i18n="pref_new_tab_dir_custom">${escapeHtml(t('pref_new_tab_dir_custom'))}</option>
+                            </select>
+                            <div class="pref-path-row" id="prefNewTabCustomRow"${newTabMode === 'custom' ? '' : ' hidden'}>
+                                <input type="text" id="inpPrefNewTabCustomDir" class="input-dark" value="${escapeHtml(newTabCustomDir)}" autocomplete="off" spellcheck="false" data-i18n-placeholder="pref_new_tab_custom_ph" placeholder="${escapeHtml(t('pref_new_tab_custom_ph'))}">
+                                <button type="button" class="btn btn-sm" id="btnPrefNewTabBrowse" data-i18n="dlg_prof_browse">${escapeHtml(t('dlg_prof_browse'))}</button>
+                            </div>
+                            <span class="dlg-checkbox-hint" data-i18n="pref_new_tab_dir_hint">${escapeHtml(t('pref_new_tab_dir_hint'))}</span>
+                        </div>
+                        <div class="form-field-stack">
                             <label class="checkbox-row checkbox-row-stacked" data-i18n-tooltip="tt_pref_show_splash" data-tooltip="${escapeHtml(t('tt_pref_show_splash'))}">
                                 <input type="checkbox" id="chkPrefSplash" ${showSplash ? 'checked' : ''}>
                                 <span class="dlg-checkbox-text">
@@ -850,13 +871,28 @@ export function showPreferencesDialog(options = {}) {
                                     <span class="dlg-checkbox-hint" data-i18n="pref_show_splash_hint">${escapeHtml(t('pref_show_splash_hint'))}</span>
                                 </span>
                             </label>
-                            <label class="checkbox-row checkbox-row-stacked" data-i18n-tooltip="tt_pref_show_type" data-tooltip="${escapeHtml(t('tt_pref_show_type'))}">
-                                <input type="checkbox" id="chkPrefType" ${showType ? 'checked' : ''}>
-                                <span class="dlg-checkbox-text">
-                                    <span data-i18n="pref_show_type">${escapeHtml(t('pref_show_type'))}</span>
-                                    <span class="dlg-checkbox-hint" data-i18n="pref_show_type_hint">${escapeHtml(t('pref_show_type_hint'))}</span>
-                                </span>
-                            </label>
+                            <div class="pref-type-group">
+                                <span class="pref-type-group-label" data-i18n="pref_show_type">${escapeHtml(t('pref_show_type'))}</span>
+                                <div class="pref-inline-checks">
+                                    <label class="pref-inline-check-chip" data-i18n-tooltip="tt_pref_show_type_disk" data-tooltip="${escapeHtml(t('tt_pref_show_type_disk'))}">
+                                        <input type="checkbox" id="chkPrefTypeDisk" ${showTypeDisk ? 'checked' : ''}>
+                                        <span data-i18n="pref_show_type_disk">${escapeHtml(t('pref_show_type_disk'))}</span>
+                                    </label>
+                                    <label class="pref-inline-check-chip" data-i18n-tooltip="tt_pref_show_type_mix" data-tooltip="${escapeHtml(t('tt_pref_show_type_mix'))}">
+                                        <input type="checkbox" id="chkPrefTypeMix" ${showTypeMix ? 'checked' : ''}>
+                                        <span data-i18n="pref_show_type_mix">${escapeHtml(t('pref_show_type_mix'))}</span>
+                                    </label>
+                                    <label class="pref-inline-check-chip" data-i18n-tooltip="tt_pref_show_type_mappack" data-tooltip="${escapeHtml(t('tt_pref_show_type_mappack'))}">
+                                        <input type="checkbox" id="chkPrefTypeMapPack" ${showTypeMapPack ? 'checked' : ''}>
+                                        <span data-i18n="pref_show_type_mappack">${escapeHtml(t('pref_show_type_mappack'))}</span>
+                                    </label>
+                                    <label class="pref-inline-check-chip" data-i18n-tooltip="tt_pref_show_type_bag" data-tooltip="${escapeHtml(t('tt_pref_show_type_bag'))}">
+                                        <input type="checkbox" id="chkPrefTypeBag" ${showTypeBag ? 'checked' : ''}>
+                                        <span data-i18n="pref_show_type_bag">${escapeHtml(t('pref_show_type_bag'))}</span>
+                                    </label>
+                                </div>
+                                <span class="dlg-checkbox-hint" data-i18n="pref_show_type_hint">${escapeHtml(t('pref_show_type_hint'))}</span>
+                            </div>
                             <label class="checkbox-row checkbox-row-stacked" data-i18n-tooltip="tt_pref_show_id_hex" data-tooltip="${escapeHtml(t('tt_pref_show_id_hex'))}">
                                 <input type="checkbox" id="chkPrefIdHex" ${showIdHex ? 'checked' : ''}>
                                 <span class="dlg-checkbox-text">
@@ -979,13 +1015,20 @@ export function showPreferencesDialog(options = {}) {
         const sizeSel = dialog.querySelector('#selPrefSizeFormat');
         const singleInstSel = dialog.querySelector('#selPrefSingleInstance');
         const sessionRestoreSel = dialog.querySelector('#selPrefSessionRestore');
+        const newTabModeSel = dialog.querySelector('#selPrefNewTabMode');
+        const newTabCustomRow = dialog.querySelector('#prefNewTabCustomRow');
+        const newTabCustomInput = dialog.querySelector('#inpPrefNewTabCustomDir');
+        const newTabBrowseBtn = dialog.querySelector('#btnPrefNewTabBrowse');
         const splashChk = dialog.querySelector('#chkPrefSplash');
         const confirmDiskMoveChk = dialog.querySelector('#chkPrefConfirmDiskMove');
         const checkUpdatesChk = dialog.querySelector('#chkPrefCheckUpdates');
         const updatesVerBadge = dialog.querySelector('#prefUpdatesVersion');
         const btnCheckUpdates = dialog.querySelector('#prefBtnCheckUpdates');
         const updateMsgEl = dialog.querySelector('#prefUpdateMsg');
-        const typeChk = dialog.querySelector('#chkPrefType');
+        const typeDiskChk = dialog.querySelector('#chkPrefTypeDisk');
+        const typeMixChk = dialog.querySelector('#chkPrefTypeMix');
+        const typeMapPackChk = dialog.querySelector('#chkPrefTypeMapPack');
+        const typeBagChk = dialog.querySelector('#chkPrefTypeBag');
         const idHexChk = dialog.querySelector('#chkPrefIdHex');
         const offsetChk = dialog.querySelector('#chkPrefOffset');
         const pipPolicySel = dialog.querySelector('#selPrefPipPolicy');
@@ -1578,6 +1621,53 @@ export function showPreferencesDialog(options = {}) {
             });
         }
 
+        if (newTabModeSel) {
+            newTabModeSel.addEventListener('change', () => {
+                if (!state.prefs || typeof state.prefs !== 'object') {
+                    state.prefs = {};
+                }
+                const next = normalizeNewTabMode(newTabModeSel.value);
+                state.prefs.newTabMode = next;
+                if (newTabCustomRow) {
+                    newTabCustomRow.hidden = next !== 'custom';
+                }
+                savePersistedState(true);
+                changed = true;
+            });
+        }
+
+        if (newTabCustomInput) {
+            const commitCustomDir = () => {
+                if (!state.prefs || typeof state.prefs !== 'object') {
+                    state.prefs = {};
+                }
+                state.prefs.newTabCustomDir = String(newTabCustomInput.value || '').trim();
+                savePersistedState(true);
+                changed = true;
+            };
+            newTabCustomInput.addEventListener('change', commitCustomDir);
+            newTabCustomInput.addEventListener('blur', commitCustomDir);
+        }
+
+        if (newTabBrowseBtn) {
+            newTabBrowseBtn.addEventListener('click', async () => {
+                try {
+                    const seed = (newTabCustomInput && newTabCustomInput.value.trim())
+                        || state.exeDir
+                        || state.lastDir
+                        || null;
+                    const picked = await api.pick_folder({ defaultDir: seed });
+                    if (picked && dialog.isConnected) {
+                        if (newTabCustomInput) newTabCustomInput.value = picked;
+                        if (!state.prefs || typeof state.prefs !== 'object') state.prefs = {};
+                        state.prefs.newTabCustomDir = String(picked).trim();
+                        savePersistedState(true);
+                        changed = true;
+                    }
+                } catch (_) {}
+            });
+        }
+
         splashChk.addEventListener('change', () => {
             state.prefs.showSplash = !!splashChk.checked;
             if (document.documentElement) {
@@ -1588,14 +1678,19 @@ export function showPreferencesDialog(options = {}) {
             changed = true;
         });
 
-        if (typeChk) {
-            typeChk.addEventListener('change', () => {
-                state.prefs.showType = !!typeChk.checked;
+        const bindTypeChk = (chk, prefKey) => {
+            if (!chk) return;
+            chk.addEventListener('change', () => {
+                state.prefs[prefKey] = !!chk.checked;
                 savePersistedState(true);
                 updateToolbarState();
                 changed = true;
             });
-        }
+        };
+        bindTypeChk(typeDiskChk, 'showTypeDisk');
+        bindTypeChk(typeMixChk, 'showTypeMix');
+        bindTypeChk(typeMapPackChk, 'showTypeMapPack');
+        bindTypeChk(typeBagChk, 'showTypeBag');
 
         idHexChk.addEventListener('change', () => {
             state.prefs.showIdHex = !!idHexChk.checked;

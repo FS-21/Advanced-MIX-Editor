@@ -747,6 +747,13 @@ export const api = {
 
     // Text / INI, hex dump, and CSF string table inspection
 
+    statMediaTarget({ target }) {
+        return _bridgeInvoke('stat_media_target', { target });
+    },
+    stat_media_target(args) {
+        return this.statMediaTarget(args);
+    },
+
     readTextPreview({ target, maxBytes = null }) {
         return _bridgeInvoke('read_text_preview', { target, maxBytes });
     },

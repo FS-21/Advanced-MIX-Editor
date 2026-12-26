@@ -60,6 +60,10 @@ const _THV_HEX_BYTES_PER_ROW = 16;
 const _THV_INITIAL_PREVIEW_BYTES = 4 * 1024 * 1024;
 const _THV_MAX_FULL_BYTES = 16 * 1024 * 1024;
 const _THV_SEARCH_DEBOUNCE_MS = 60;
+const _THV_FILTER_DEBOUNCE_MS = 55;
+const _THV_MONITOR_POLL_MS = 600;
+const _THV_FILTER_BASE_ROW_H = 20;
+const _THV_FILTER_OVERSCAN = 24;
 const _THV_ENCODINGS = [
     { value: 'Windows-1252', label: 'Windows-1252 (ANSI)' },
     { value: 'UTF-8', label: 'UTF-8' }
@@ -69,7 +73,9 @@ const _THV_SYNTAX_MODES = ['auto', 'ini', 'plain'];
 
 // Crisp inline 24x24 SVG fallback for icons absent from shared ICONS
 const _THV_SVG = {
-    saveAs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"/><path d="M7 3v5h8V3"/><path d="M18 14v7"/><path d="M14.5 17.5h7"/></svg>'
+    saveAs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"/><path d="M7 3v5h8V3"/><path d="M18 14v7"/><path d="M14.5 17.5h7"/></svg>',
+    filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
+    monitor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
 };
 
 const _thvInstances = new WeakMap();
@@ -490,11 +496,27 @@ function _thvOpenPopoverMenu({ ownerInst, hostEl, triggerEl = null, x = 0, y = 0
    INSTANCE LIFECYCLE & PUBLIC EXPORTS
    ========================================================================== */
 
+function _thvStopMonitorTimer(inst) {
+    if (!inst) return;
+    if (inst.monitorTimer !== null && inst.monitorTimer !== undefined) {
+        clearInterval(inst.monitorTimer);
+        inst.monitorTimer = null;
+    }
+}
+
 function _thvDisposeSurface(surface) {
     if (!surface) return;
     if (surface.findTimer !== null) {
         clearTimeout(surface.findTimer);
         surface.findTimer = null;
+    }
+    if (surface.filterTimer !== null && surface.filterTimer !== undefined) {
+        clearTimeout(surface.filterTimer);
+        surface.filterTimer = null;
+    }
+    if (surface.filterScrollRaf !== null && surface.filterScrollRaf !== undefined) {
+        cancelAnimationFrame(surface.filterScrollRaf);
+        surface.filterScrollRaf = null;
     }
     if (surface.editor && typeof surface.editor.dispose === 'function') {
         try {
@@ -528,6 +550,13 @@ function _thvBeginMount(mountEl, isPip, kind = 'hex') {
         diffActiveHunk: 0,
         diffHunkCount: 0,
         findTimer: null,
+        monitorActive: false,
+        monitorTimer: null,
+        monitorPollBusy: false,
+        monitorAutoLocked: false,
+        monitorPrevReadOnly: false,
+        monitorLastStat: null,
+        monitorPausedDirty: false,
         inlineSurface: null,
         modalSurface: null,
         onDirtyChange: null
@@ -591,6 +620,8 @@ export function cleanupTextHexInspector(mountEl = null) {
             _thvDisposeSurface(inst.inlineSurface);
             inst.inlineSurface = null;
         } else {
+            _thvStopMonitorTimer(inst);
+            inst.monitorActive = false;
             inst.seq = -1;
             inst.disposed = true;
             _thvDisposeSurface(inst.inlineSurface);
@@ -618,7 +649,7 @@ export function isTextEditorFocused() {
     if (!el || typeof el.closest !== 'function') return false;
     if (el.closest('#inspectorDrawer.collapsed, [hidden]')) return false;
     return Boolean(el.closest(
-        '.ced-root, .ced-input-sink, .ced-find-bar, .ced-goto-bar, .ced-diff-view, .hexed-root, .hexed-grid, .hexed-find-bar, .hexed-goto-bar, .hexed-diff-view'
+        '.ced-root, .ced-input-sink, .ced-find-bar, .ced-filter-bar, .ced-filter-view, .ced-goto-bar, .ced-diff-view, .hexed-root, .hexed-grid, .hexed-find-bar, .hexed-goto-bar, .hexed-diff-view'
     ));
 }
 
@@ -1149,6 +1180,9 @@ async function _thvLoadFullFile(inst) {
                 if (inst.searchState.open && inst.searchState.query) {
                     _thvApplySearchOnSurface(surf, inst, false);
                 }
+                if (inst.filterState && inst.filterState.query) {
+                    _thvRecomputeFilterSurface(surf, inst);
+                }
             }
         }
         showNotification(
@@ -1192,6 +1226,7 @@ function _thvBuildSurfaceHtml(inst, isModal) {
                 <span class="ced-meta-pill" data-thv-meta-size></span>
                 <span class="ced-dirty-badge" data-thv-dirty hidden>${escapeHtml(t('txted_unsaved_badge'))}</span>
                 <span class="ced-ro-badge" data-thv-ro-badge hidden>${escapeHtml(t('txted_readonly_badge'))}</span>
+                <span class="ced-live-badge" data-thv-live-badge hidden><span class="ced-live-dot" aria-hidden="true"></span>${escapeHtml(t('txted_monitor_live_badge'))}</span>
             </div>
             <div class="ced-trunc-banner" data-thv-trunc-banner hidden>
                 <span data-thv-trunc-msg></span>
@@ -1220,6 +1255,7 @@ function _thvBuildSurfaceHtml(inst, isModal) {
                 <span class="ced-toolbar-sep" aria-hidden="true"></span>
                 <div class="ced-toolbar-group">
                     <button type="button" class="ced-btn" data-thv-find-toggle data-tooltip="${escapeHtml(t('tt_txt_find'))}" aria-label="${escapeHtml(t('txt_btn_find'))}">${ICONS.search || ''}</button>
+                    <button type="button" class="ced-btn" data-thv-filter-toggle data-tooltip="${escapeHtml(t('tt_txted_filter_toggle'))}" aria-label="${escapeHtml(t('txted_btn_filter'))}">${_THV_SVG.filter}</button>
                     <button type="button" class="ced-btn" data-thv-goto-toggle data-tooltip="${escapeHtml(t('tt_txted_goto_toggle'))}" aria-label="${escapeHtml(t('txted_menu_goto'))}">${ICONS.locate || ''}<span>${escapeHtml(t('txted_btn_goto'))}</span></button>
                     <select class="ced-section-select" data-thv-sections data-tooltip="${escapeHtml(t('tt_txted_sections'))}" aria-label="${escapeHtml(t('tt_txted_sections'))}" hidden></select>
                     <button type="button" class="ced-btn" data-thv-transform aria-haspopup="menu" aria-expanded="false" data-tooltip="${escapeHtml(t('tt_txted_transform'))}">
@@ -1235,6 +1271,7 @@ function _thvBuildSurfaceHtml(inst, isModal) {
                     </select>
                     <button type="button" class="ced-btn" data-thv-wrap data-tooltip="${escapeHtml(t('tt_txt_wrap'))}" aria-label="${escapeHtml(t('txt_btn_wrap'))}">${wrapIcon}</button>
                     <button type="button" class="ced-btn" data-thv-ro-toggle data-tooltip="${escapeHtml(t('tt_txted_readonly_lock'))}" aria-label="${escapeHtml(t('txted_readonly_badge'))}">${ICONS.unlock || ICONS.lock || ''}</button>
+                    <button type="button" class="ced-btn" data-thv-monitor data-tooltip="${escapeHtml(t('tt_txted_monitor'))}" aria-label="${escapeHtml(t('txted_btn_monitor'))}">${_THV_SVG.monitor}</button>
                     <button type="button" class="ced-btn" data-thv-copy data-tooltip="${escapeHtml(t('tt_txt_copy'))}" aria-label="${escapeHtml(t('txt_btn_copy'))}">${ICONS.copy || ''}</button>
                 </div>
             </div>
@@ -1259,6 +1296,20 @@ function _thvBuildSurfaceHtml(inst, isModal) {
                 </div>
                 <div class="ced-find-error" data-thv-find-error hidden></div>
             </div>
+            <div class="ced-filter-bar" data-thv-filter-bar hidden>
+                <div class="ced-find-row">
+                    <span class="ced-filter-icon" aria-hidden="true">${_THV_SVG.filter}</span>
+                    <input type="text" class="ced-find-input" data-thv-filter-input placeholder="${escapeHtml(t('txted_filter_ph'))}" autocomplete="off" spellcheck="false">
+                    <button type="button" class="ced-find-flag" data-thv-filter-case data-tooltip="${escapeHtml(t('tt_txted_flag_case'))}">Aa</button>
+                    <button type="button" class="ced-find-flag" data-thv-filter-regex data-tooltip="${escapeHtml(t('tt_txted_flag_regex'))}">.*</button>
+                    <button type="button" class="ced-find-flag" data-thv-filter-invert data-tooltip="${escapeHtml(t('tt_txted_filter_invert'))}">!</button>
+                    <span class="ced-find-count" data-thv-filter-count></span>
+                    <button type="button" class="ced-btn" data-thv-filter-copy data-tooltip="${escapeHtml(t('tt_txted_filter_copy'))}" aria-label="${escapeHtml(t('txted_filter_btn_copy'))}" disabled>${ICONS.copy || ''}</button>
+                    <button type="button" class="ced-btn" data-thv-filter-clear data-tooltip="${escapeHtml(t('tt_txted_filter_clear'))}" hidden>${escapeHtml(t('txted_filter_btn_clear'))}</button>
+                    <button type="button" class="ced-btn" data-thv-filter-close data-tooltip="${escapeHtml(t('tt_txted_filter_close'))}" aria-label="${escapeHtml(t('tt_txted_filter_close'))}">${ICONS.close || '×'}</button>
+                </div>
+                <div class="ced-find-error" data-thv-filter-error hidden></div>
+            </div>
             <div class="ced-goto-bar" data-thv-goto-bar hidden>
                 <span>${escapeHtml(t('txted_goto_label'))}</span>
                 <input type="text" class="ced-goto-input" data-thv-goto-input placeholder="${escapeHtml(t('txted_goto_ph'))}" data-tooltip="${escapeHtml(t('tt_txted_goto_input'))}" autocomplete="off" spellcheck="false">
@@ -1266,6 +1317,17 @@ function _thvBuildSurfaceHtml(inst, isModal) {
                 <button type="button" class="ced-btn" data-thv-goto-close data-tooltip="${escapeHtml(t('tt_txted_goto_close'))}" aria-label="${escapeHtml(t('tt_txted_goto_close'))}">${ICONS.close || '×'}</button>
             </div>
             <div data-thv-editor-host style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;"></div>
+            <div class="ced-filter-view" data-thv-filter-view tabindex="-1" hidden>
+                <div class="ced-filter-banner">
+                    <span class="ced-filter-banner-text">${escapeHtml(t('txted_filter_ro_hint'))}</span>
+                    <button type="button" class="ced-btn" data-thv-filter-show-full data-tooltip="${escapeHtml(t('tt_txted_filter_show_full'))}">${escapeHtml(t('txted_filter_btn_full'))}</button>
+                </div>
+                <div class="ced-filter-list" data-thv-filter-body>
+                    <div class="ced-filter-spacer" data-thv-filter-spacer>
+                        <div class="ced-filter-rows" data-thv-filter-rows></div>
+                    </div>
+                </div>
+            </div>
             <div class="ced-diff-view" data-thv-diff-view tabindex="-1" hidden>
                 <div class="ced-diff-bar">
                     <div class="ced-diff-stats">
@@ -1314,6 +1376,7 @@ function _thvQuerySurfaceDom(container) {
         metaSize: container.querySelector('[data-thv-meta-size]'),
         dirtyBadge: container.querySelector('[data-thv-dirty]'),
         roBadge: container.querySelector('[data-thv-ro-badge]'),
+        liveBadge: container.querySelector('[data-thv-live-badge]'),
         truncBanner: container.querySelector('[data-thv-trunc-banner]'),
         truncMsg: container.querySelector('[data-thv-trunc-msg]'),
         loadFullBtn: container.querySelector('[data-thv-load-full]'),
@@ -1325,12 +1388,14 @@ function _thvQuerySurfaceDom(container) {
         undoBtn: container.querySelector('[data-thv-undo]'),
         redoBtn: container.querySelector('[data-thv-redo]'),
         findToggleBtn: container.querySelector('[data-thv-find-toggle]'),
+        filterToggleBtn: container.querySelector('[data-thv-filter-toggle]'),
         gotoToggleBtn: container.querySelector('[data-thv-goto-toggle]'),
         sectionsSel: container.querySelector('[data-thv-sections]'),
         transformBtn: container.querySelector('[data-thv-transform]'),
         syntaxSel: container.querySelector('[data-thv-syntax]'),
         wrapBtn: container.querySelector('[data-thv-wrap]'),
         roToggleBtn: container.querySelector('[data-thv-ro-toggle]'),
+        monitorBtn: container.querySelector('[data-thv-monitor]'),
         copyBtn: container.querySelector('[data-thv-copy]'),
         findBar: container.querySelector('[data-thv-find-bar]'),
         replaceToggleBtn: container.querySelector('[data-thv-replace-toggle]'),
@@ -1348,6 +1413,21 @@ function _thvQuerySurfaceDom(container) {
         replaceOneBtn: container.querySelector('[data-thv-replace-one]'),
         replaceAllBtn: container.querySelector('[data-thv-replace-all]'),
         findErrorEl: container.querySelector('[data-thv-find-error]'),
+        filterBar: container.querySelector('[data-thv-filter-bar]'),
+        filterInput: container.querySelector('[data-thv-filter-input]'),
+        filterCaseBtn: container.querySelector('[data-thv-filter-case]'),
+        filterRegexBtn: container.querySelector('[data-thv-filter-regex]'),
+        filterInvertBtn: container.querySelector('[data-thv-filter-invert]'),
+        filterCountEl: container.querySelector('[data-thv-filter-count]'),
+        filterCopyBtn: container.querySelector('[data-thv-filter-copy]'),
+        filterClearBtn: container.querySelector('[data-thv-filter-clear]'),
+        filterCloseBtn: container.querySelector('[data-thv-filter-close]'),
+        filterErrorEl: container.querySelector('[data-thv-filter-error]'),
+        filterView: container.querySelector('[data-thv-filter-view]'),
+        filterShowFullBtn: container.querySelector('[data-thv-filter-show-full]'),
+        filterBody: container.querySelector('[data-thv-filter-body]'),
+        filterSpacer: container.querySelector('[data-thv-filter-spacer]'),
+        filterRows: container.querySelector('[data-thv-filter-rows]'),
         gotoBar: container.querySelector('[data-thv-goto-bar]'),
         gotoInput: container.querySelector('[data-thv-goto-input]'),
         gotoGoBtn: container.querySelector('[data-thv-goto-go]'),
@@ -1664,12 +1744,553 @@ function _thvRenderTextDiffSurface(surface, inst) {
     }
 }
 
+function _thvIsFilterViewActive(inst) {
+    return Boolean(inst && inst.filterState && inst.filterState.open && String(inst.filterState.query || '').length > 0);
+}
+
+function _thvIsFilterNearBottom(surface, thresholdPx = 56) {
+    const body = surface && surface.dom && surface.dom.filterBody;
+    if (!body) return true;
+    const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
+    return (maxScroll - body.scrollTop) <= thresholdPx;
+}
+
+function _thvBuildLineFilterMatcher(fs) {
+    const raw = String(fs && fs.query || '');
+    if (!raw) {
+        return { testRe: null, highlightRe: null, error: null };
+    }
+    const baseFlags = fs.caseSensitive ? '' : 'i';
+    const hlFlags = fs.caseSensitive ? 'g' : 'gi';
+    let pattern = '';
+    if (fs.regex) {
+        pattern = raw;
+    } else if (raw.includes('*') || raw.includes('?')) {
+        pattern = raw
+            .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+            .replace(/\*/g, '.*')
+            .replace(/\?/g, '.');
+    } else {
+        pattern = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+    try {
+        const testRe = new RegExp(pattern, baseFlags);
+        const highlightRe = fs.invert ? null : new RegExp(pattern, hlFlags);
+        return { testRe, highlightRe, error: null };
+    } catch (err) {
+        return {
+            testRe: null,
+            highlightRe: null,
+            error: err && err.message ? err.message : t('txted_filter_regex_err')
+        };
+    }
+}
+
+function _thvHighlightFilterLineHtml(text, highlightRe) {
+    const src = String(text == null ? '' : text);
+    if (!highlightRe || !src) return escapeHtml(src);
+    highlightRe.lastIndex = 0;
+    let out = '';
+    let last = 0;
+    let spans = 0;
+    let m;
+    while ((m = highlightRe.exec(src)) !== null) {
+        const len = m[0].length;
+        if (len === 0) {
+            if (highlightRe.lastIndex >= src.length) break;
+            highlightRe.lastIndex += 1;
+            continue;
+        }
+        const idx = m.index;
+        if (idx > last) out += escapeHtml(src.slice(last, idx));
+        out += `<mark class="text-match">${escapeHtml(src.slice(idx, idx + len))}</mark>`;
+        last = idx + len;
+        spans += 1;
+        if (spans >= 80) break;
+    }
+    if (last < src.length) out += escapeHtml(src.slice(last));
+    return out;
+}
+
+function _thvRenderFilterViewport(surface, inst) {
+    if (!surface || !surface.dom || !inst || inst.disposed) return;
+    const d = surface.dom;
+    if (!d.filterBody || !d.filterSpacer || !d.filterRows) return;
+    const fd = surface.filterData || { matches: [], totalLines: 0, error: null, highlightRe: null, rowHeight: _THV_FILTER_BASE_ROW_H, gutterPx: 46 };
+    const zoomScale = Math.max(0.5, (Number(inst.zoomPct) || 100) / 100);
+    const rowH = Math.max(15, Math.round(_THV_FILTER_BASE_ROW_H * zoomScale));
+    const fontPx = Math.max(9, Math.round(12 * zoomScale * 10) / 10);
+    fd.rowHeight = rowH;
+
+    d.filterBody.style.setProperty('--ced-filter-row-h', `${rowH}px`);
+    d.filterBody.style.setProperty('--ced-filter-font-size', `${fontPx}px`);
+    d.filterBody.style.setProperty('--ced-filter-gutter-w', `${fd.gutterPx || 46}px`);
+
+    const matches = Array.isArray(fd.matches) ? fd.matches : [];
+    if (fd.error) {
+        d.filterSpacer.style.height = 'auto';
+        d.filterRows.style.transform = 'translateY(0px)';
+        d.filterRows.innerHTML = `<div class="ced-diff-empty">${escapeHtml(fd.error)}</div>`;
+        return;
+    }
+    if (matches.length === 0) {
+        d.filterSpacer.style.height = 'auto';
+        d.filterRows.style.transform = 'translateY(0px)';
+        d.filterRows.innerHTML = `<div class="ced-diff-empty">${escapeHtml(t('txted_filter_no_matches'))}</div>`;
+        return;
+    }
+
+    const totalH = matches.length * rowH;
+    d.filterSpacer.style.height = `${totalH}px`;
+    const scrollTop = Math.max(0, d.filterBody.scrollTop || 0);
+    const vpH = Math.max(200, d.filterBody.clientHeight || 400);
+    const first = Math.max(0, Math.floor(scrollTop / rowH) - _THV_FILTER_OVERSCAN);
+    const last = Math.min(matches.length - 1, Math.ceil((scrollTop + vpH) / rowH) + _THV_FILTER_OVERSCAN);
+
+    const parts = [];
+    for (let i = first; i <= last; i++) {
+        const item = matches[i];
+        const htmlText = _thvHighlightFilterLineHtml(item.text, fd.highlightRe);
+        parts.push(
+            `<div class="ced-filter-row" data-filter-line="${item.lineNum}" data-filter-idx="${i}">`
+            + `<span class="ced-filter-ln">${item.lineNum}</span>`
+            + `<span class="ced-filter-text">${htmlText || ' '}</span>`
+            + '</div>'
+        );
+    }
+    d.filterRows.style.transform = `translateY(${first * rowH}px)`;
+    d.filterRows.innerHTML = parts.join('');
+}
+
+function _thvRefreshFilterBarUi(surface, inst) {
+    if (!surface || !surface.dom || !inst || !inst.filterState) return;
+    const d = surface.dom;
+    const fs = inst.filterState;
+    const fd = surface.filterData || { matches: [], totalLines: 0, error: null };
+
+    if (d.filterBar) {
+        d.filterBar.hidden = !fs.open || Boolean(inst.diffOpen);
+    }
+    if (d.filterToggleBtn) {
+        d.filterToggleBtn.classList.toggle('is-active', Boolean(fs.open));
+        d.filterToggleBtn.classList.toggle('has-filter', Boolean(fs.query && fs.query.length > 0));
+    }
+    if (d.filterInput && d.filterInput.value !== fs.query) {
+        d.filterInput.value = fs.query;
+    }
+    if (d.filterCaseBtn) d.filterCaseBtn.classList.toggle('is-active', Boolean(fs.caseSensitive));
+    if (d.filterRegexBtn) d.filterRegexBtn.classList.toggle('is-active', Boolean(fs.regex));
+    if (d.filterInvertBtn) d.filterInvertBtn.classList.toggle('is-active', Boolean(fs.invert));
+    if (d.filterClearBtn) d.filterClearBtn.hidden = !fs.query;
+
+    if (d.filterErrorEl) {
+        if (fd.error) {
+            d.filterErrorEl.hidden = false;
+            d.filterErrorEl.textContent = fd.error;
+        } else {
+            d.filterErrorEl.hidden = true;
+            d.filterErrorEl.textContent = '';
+        }
+    }
+
+    const matchCount = Array.isArray(fd.matches) ? fd.matches.length : 0;
+    const totalLines = Number(fd.totalLines) || (surface.editor ? surface.editor.getLineCount() : 0);
+    if (d.filterCountEl) {
+        if (!fs.query) {
+            d.filterCountEl.textContent = '';
+            d.filterCountEl.classList.remove('is-empty');
+        } else if (fd.error) {
+            d.filterCountEl.textContent = t('txted_filter_invalid_regex');
+            d.filterCountEl.classList.add('is-empty');
+        } else {
+            d.filterCountEl.textContent = t('txted_filter_count', {
+                matched: _thvFormatCount(matchCount),
+                total: _thvFormatCount(totalLines)
+            });
+            d.filterCountEl.classList.toggle('is-empty', matchCount === 0);
+        }
+    }
+    if (d.filterCopyBtn) {
+        d.filterCopyBtn.disabled = !fs.query || Boolean(fd.error) || matchCount === 0;
+    }
+}
+
+function _thvRecomputeFilterSurface(surface, inst, { scrollToBottom = false, preserveScrollTop = null } = {}) {
+    if (!surface || !surface.dom || !inst || !inst.filterState) return;
+    const fs = inst.filterState;
+    const lines = (surface.editor && typeof surface.editor.getLines === 'function')
+        ? surface.editor.getLines()
+        : String(inst.initialText || '').split('\n');
+    const totalLines = lines.length;
+    const digits = Math.max(3, String(Math.max(1, totalLines)).length);
+    const zoomScale = Math.max(0.5, (Number(inst.zoomPct) || 100) / 100);
+    const gutterPx = Math.max(40, Math.round((digits * 8 + 18) * zoomScale));
+
+    if (!fs.query) {
+        surface.filterData = { matches: [], totalLines, error: null, highlightRe: null, rowHeight: _THV_FILTER_BASE_ROW_H, gutterPx };
+        _thvRefreshFilterBarUi(surface, inst);
+        return;
+    }
+
+    const { testRe, highlightRe, error } = _thvBuildLineFilterMatcher(fs);
+    const matches = [];
+    if (!error && testRe) {
+        const invert = Boolean(fs.invert);
+        for (let i = 0; i < totalLines; i++) {
+            const line = lines[i];
+            const hit = testRe.test(line);
+            if (invert ? !hit : hit) {
+                matches.push({ lineNum: i + 1, text: line });
+            }
+        }
+    }
+
+    surface.filterData = {
+        matches,
+        totalLines,
+        error,
+        highlightRe,
+        rowHeight: Math.max(15, Math.round(_THV_FILTER_BASE_ROW_H * zoomScale)),
+        gutterPx
+    };
+
+    _thvRefreshFilterBarUi(surface, inst);
+    if (_thvIsFilterViewActive(inst) && !inst.diffOpen && surface.dom.filterBody) {
+        const body = surface.dom.filterBody;
+        _thvRenderFilterViewport(surface, inst);
+        if (scrollToBottom) {
+            body.scrollTop = Math.max(0, body.scrollHeight - body.clientHeight);
+            _thvRenderFilterViewport(surface, inst);
+        } else if (preserveScrollTop !== null && Number.isFinite(preserveScrollTop)) {
+            body.scrollTop = Math.max(0, Math.min(preserveScrollTop, Math.max(0, body.scrollHeight - body.clientHeight)));
+            _thvRenderFilterViewport(surface, inst);
+        } else {
+            body.scrollTop = 0;
+            _thvRenderFilterViewport(surface, inst);
+        }
+    }
+}
+
+function _thvRecomputeFilterAllSurfaces(inst, opts = {}) {
+    const surfaces = _thvAllSurfaces(inst);
+    for (let i = 0; i < surfaces.length; i++) {
+        _thvRecomputeFilterSurface(surfaces[i], inst, opts);
+    }
+    _thvRefreshAllSurfaceChrome(inst);
+}
+
+function _thvScheduleFilter(surface, inst) {
+    if (!surface || !inst) return;
+    if (surface.filterTimer !== null && surface.filterTimer !== undefined) {
+        clearTimeout(surface.filterTimer);
+        surface.filterTimer = null;
+    }
+    surface.filterTimer = setTimeout(() => {
+        surface.filterTimer = null;
+        if (!inst.disposed) {
+            _thvRecomputeFilterAllSurfaces(inst);
+        }
+    }, _THV_FILTER_DEBOUNCE_MS);
+}
+
+function _thvOpenFilterBar(surface, inst) {
+    if (!surface || !surface.dom || !inst || !inst.filterState) return;
+    if (inst.diffOpen) {
+        _thvSetTextDiffOpen(surface, inst, false);
+    }
+    inst.filterState.open = true;
+    _thvRecomputeFilterAllSurfaces(inst);
+    if (surface.dom.filterInput) {
+        surface.dom.filterInput.focus();
+        surface.dom.filterInput.select();
+    }
+}
+
+function _thvCloseFilterBar(surface, inst, { focusEditor = true } = {}) {
+    if (!inst || !inst.filterState) return;
+    inst.filterState.open = false;
+    _thvRefreshAllSurfaceChrome(inst);
+    if (focusEditor && surface && surface.editor) {
+        requestAnimationFrame(() => {
+            if (!inst.disposed && surface.editor) {
+                surface.editor.refreshLayout();
+                surface.editor.focus();
+            }
+        });
+    }
+}
+
+function _thvJumpFromFilterToLine(surface, inst, line1Based) {
+    if (!surface || !inst) return;
+    const ln = Math.max(1, Math.trunc(Number(line1Based) || 1));
+    inst.filterState.open = false;
+    _thvRefreshAllSurfaceChrome(inst);
+    requestAnimationFrame(() => {
+        if (!inst.disposed && surface.editor && typeof surface.editor.goToLine === 'function') {
+            surface.editor.refreshLayout();
+            surface.editor.goToLine(ln, 1);
+            surface.editor.focus();
+        }
+    });
+}
+
+function _thvShowFilterContextMenu(surface, inst, clientX, clientY, rowEl) {
+    if (!surface || !surface.dom || !inst) return;
+    const fd = surface.filterData || { matches: [] };
+    const matches = Array.isArray(fd.matches) ? fd.matches : [];
+    const lineNum = rowEl ? Math.max(1, Number.parseInt(rowEl.getAttribute('data-filter-line'), 10) || 0) : 0;
+    const matchIdx = rowEl ? Number.parseInt(rowEl.getAttribute('data-filter-idx'), 10) : -1;
+    const lineText = (matchIdx >= 0 && matchIdx < matches.length) ? String(matches[matchIdx].text || '') : '';
+
+    let selectedText = '';
+    try {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && surface.dom.filterBody && surface.dom.filterBody.contains(sel.anchorNode)) {
+            selectedText = sel.toString();
+        }
+    } catch (_) {}
+
+    const copyAllFiltered = async () => {
+        if (matches.length === 0) return;
+        const text = matches.map((m) => m.text).join('\n');
+        if (await _thvCopyToClipboard(text)) {
+            showNotification(t('txted_filter_copied_toast', { count: _thvFormatCount(matches.length) }), 'success', 2400);
+        }
+    };
+
+    const entries = [];
+    if (lineNum > 0) {
+        entries.push({
+            label: t('txted_filter_ctx_jump', { line: _thvFormatCount(lineNum) }),
+            icon: 'locate',
+            onClick: () => _thvJumpFromFilterToLine(surface, inst, lineNum)
+        });
+        entries.push({
+            label: t('txted_filter_ctx_copy_line'),
+            icon: 'copy',
+            onClick: async () => {
+                if (await _thvCopyToClipboard(lineText)) {
+                    showNotification(t('txt_copied_toast'), 'success', 2000);
+                }
+            }
+        });
+    }
+    if (selectedText) {
+        entries.push({
+            label: t('txted_ctx_copy'),
+            icon: 'copy',
+            onClick: async () => {
+                if (await _thvCopyToClipboard(selectedText)) {
+                    showNotification(t('txt_copied_toast'), 'success', 2000);
+                }
+            }
+        });
+    }
+    if (entries.length > 0) {
+        entries.push({ type: 'separator' });
+    }
+    entries.push({
+        label: t('txted_filter_ctx_copy_all', { count: _thvFormatCount(matches.length) }),
+        icon: 'copy',
+        disabled: matches.length === 0,
+        onClick: copyAllFiltered
+    });
+    entries.push({
+        label: t('txted_filter_btn_full'),
+        onClick: () => _thvCloseFilterBar(surface, inst, { focusEditor: true })
+    });
+
+    if (surface.mode === 'modal') {
+        _thvOpenPopoverMenu({
+            ownerInst: inst,
+            hostEl: surface.dom.shell,
+            x: clientX,
+            y: clientY,
+            entries
+        });
+    } else {
+        showContextMenu(clientX, clientY, entries);
+    }
+}
+
+async function _thvPollMonitor(inst, { forceReload = false, forceScrollBottom = false } = {}) {
+    if (!inst || inst.disposed || !inst.monitorActive || inst.monitorPollBusy || inst.saving || inst.loadingFull) {
+        return;
+    }
+    const seq = inst.seq;
+    inst.monitorPollBusy = true;
+    try {
+        let stat = null;
+        try {
+            stat = await api.statMediaTarget({ target: inst.target });
+        } catch (_) {
+            return;
+        }
+        if (inst.disposed || inst.seq !== seq || !inst.monitorActive) return;
+        if (!stat || !stat.exists) return;
+
+        const prev = inst.monitorLastStat;
+        const unchanged = !forceReload
+            && prev
+            && prev.size === stat.size
+            && prev.modifiedMs === stat.modifiedMs;
+        if (unchanged) return;
+
+        if (inst.dirty && !forceReload) {
+            if (!inst.monitorPausedDirty) {
+                inst.monitorPausedDirty = true;
+                _thvRefreshAllSurfaceChrome(inst);
+            }
+            return;
+        }
+
+        const surfacesBefore = _thvAllSurfaces(inst).map((surf) => ({
+            surf,
+            edAtBottom: forceScrollBottom || Boolean(surf.editor && surf.editor.isNearBottom(56)),
+            edScroll: surf.editor && surf.editor.getScrollPosition ? surf.editor.getScrollPosition() : { scrollTop: 0, scrollLeft: 0 },
+            filterAtBottom: forceScrollBottom || _thvIsFilterNearBottom(surf, 56),
+            filterScrollTop: surf.dom && surf.dom.filterBody ? surf.dom.filterBody.scrollTop : 0
+        }));
+
+        const res = await api.readTextPreview({
+            target: inst.target,
+            maxBytes: _THV_MAX_FULL_BYTES
+        });
+        if (inst.disposed || inst.seq !== seq || !inst.monitorActive) return;
+        if (inst.dirty) {
+            inst.monitorPausedDirty = true;
+            _thvRefreshAllSurfaceChrome(inst);
+            return;
+        }
+
+        const nextText = String(res && res.text != null ? res.text : '');
+        inst.monitorLastStat = { size: stat.size, modifiedMs: stat.modifiedMs };
+        inst.monitorPausedDirty = false;
+        inst.detectedEncoding = _thvNormalizeDetectedEncoding(res && res.encoding);
+        inst.encoding = _thvNormalizeEncoding(res && res.encoding);
+        inst.originalEncoding = inst.encoding;
+        inst.lineEnding = _thvNormalizeLineEnding(res && res.lineEnding);
+        inst.originalLineEnding = inst.lineEnding;
+        inst.totalSize = Number(res && res.totalSize != null ? res.totalSize : nextText.length);
+        inst.previewBytes = Number(res && res.previewBytes != null ? res.previewBytes : inst.totalSize);
+        inst.truncated = Boolean(res && res.truncated);
+        inst.overMaxBytes = inst.totalSize > _THV_MAX_FULL_BYTES;
+        inst.autoIsIni = Boolean(isIniLikeDocument(inst.entry, nextText));
+        inst.initialText = nextText;
+        inst.editorDirty = false;
+        _thvSetDirty(inst, false);
+
+        const useIni = _thvResolveUseIni(inst);
+        const effRo = _thvIsEffectiveReadOnly(inst);
+        for (let i = 0; i < surfacesBefore.length; i++) {
+            const snap = surfacesBefore[i];
+            const surf = snap.surf;
+            if (!surf || !surf.editor) continue;
+            surf.editor.setUseIniSyntax(useIni);
+            surf.editor.setText(nextText, { resetHistory: true, markClean: true });
+            surf.editor.setReadOnly(effRo);
+            surf.lineCount = surf.editor.getLineCount();
+            surf.sections = surf.editor.getSections();
+            _thvSyncSectionSelect(surf, inst);
+            if (snap.edAtBottom) {
+                surf.editor.scrollToBottom();
+            } else {
+                surf.editor.setScrollPosition(snap.edScroll.scrollTop, snap.edScroll.scrollLeft);
+            }
+            if (inst.searchState.open && inst.searchState.query) {
+                _thvApplySearchOnSurface(surf, inst, false);
+            }
+            if (inst.filterState && inst.filterState.query) {
+                _thvRecomputeFilterSurface(surf, inst, {
+                    scrollToBottom: snap.filterAtBottom,
+                    preserveScrollTop: snap.filterAtBottom ? null : snap.filterScrollTop
+                });
+            }
+        }
+        _thvRefreshAllSurfaceChrome(inst);
+    } catch (_) {
+        // Ignore transient read errors while another process is actively writing to the file.
+    } finally {
+        inst.monitorPollBusy = false;
+    }
+}
+
+async function _thvSetMonitorMode(inst, enabled) {
+    if (!inst || inst.disposed) return;
+    const next = Boolean(enabled);
+    if (next === Boolean(inst.monitorActive)) return;
+
+    if (next) {
+        inst.monitorActive = true;
+        inst.monitorPausedDirty = false;
+        inst.monitorPrevReadOnly = Boolean(inst.userReadOnly);
+        if (!_thvIsForcedReadOnly(inst) && !inst.userReadOnly) {
+            inst.userReadOnly = true;
+            inst.monitorAutoLocked = true;
+        } else {
+            inst.monitorAutoLocked = false;
+        }
+
+        const effRo = _thvIsEffectiveReadOnly(inst);
+        const surfaces = _thvAllSurfaces(inst);
+        for (let i = 0; i < surfaces.length; i++) {
+            const surf = surfaces[i];
+            if (surf.editor) {
+                surf.editor.setReadOnly(effRo);
+                surf.editor.scrollToBottom();
+            }
+            if (_thvIsFilterViewActive(inst) && surf.dom && surf.dom.filterBody) {
+                surf.dom.filterBody.scrollTop = Math.max(0, surf.dom.filterBody.scrollHeight - surf.dom.filterBody.clientHeight);
+                _thvRenderFilterViewport(surf, inst);
+            }
+        }
+        _thvRefreshAllSurfaceChrome(inst);
+
+        try {
+            const st = await api.statMediaTarget({ target: inst.target });
+            if (!inst.disposed && inst.monitorActive && st && st.exists) {
+                inst.monitorLastStat = { size: st.size, modifiedMs: st.modifiedMs };
+            }
+        } catch (_) {}
+
+        if (inst.disposed || !inst.monitorActive) return;
+
+        if (inst.truncated && !inst.overMaxBytes && !inst.dirty) {
+            _thvPollMonitor(inst, { forceReload: true, forceScrollBottom: true });
+        }
+
+        _thvStopMonitorTimer(inst);
+        inst.monitorTimer = setInterval(() => {
+            _thvPollMonitor(inst);
+        }, _THV_MONITOR_POLL_MS);
+    } else {
+        _thvStopMonitorTimer(inst);
+        inst.monitorActive = false;
+        inst.monitorPausedDirty = false;
+        if (inst.monitorAutoLocked && !inst.monitorPrevReadOnly) {
+            inst.userReadOnly = false;
+        }
+        inst.monitorAutoLocked = false;
+        const effRo = _thvIsEffectiveReadOnly(inst);
+        const surfaces = _thvAllSurfaces(inst);
+        for (let i = 0; i < surfaces.length; i++) {
+            if (surfaces[i].editor) {
+                surfaces[i].editor.setReadOnly(effRo);
+            }
+        }
+        _thvRefreshAllSurfaceChrome(inst);
+    }
+}
+
 function _thvSetTextDiffOpen(surface, inst, nextOpen, { focusTarget = false } = {}) {
     if (!surface || !surface.dom || !inst) return;
     const open = Boolean(nextOpen && (inst.dirty || inst.diffOpen));
     inst.diffOpen = open;
     const d = surface.dom;
-    if (d.editorHost) d.editorHost.hidden = open;
+    const showFilter = !open && _thvIsFilterViewActive(inst);
+    if (d.editorHost) d.editorHost.hidden = open || showFilter;
+    if (d.filterView) d.filterView.hidden = !showFilter;
+    if (d.filterBar && inst.filterState) d.filterBar.hidden = open || !inst.filterState.open;
     if (d.diffView) d.diffView.hidden = !open;
     if (d.diffBtn) {
         d.diffBtn.disabled = Boolean(inst.saving || (!inst.dirty && !open));
@@ -1684,7 +2305,9 @@ function _thvSetTextDiffOpen(surface, inst, nextOpen, { focusTarget = false } = 
         if (focusTarget && d.diffView) d.diffView.focus({ preventScroll: true });
     } else {
         if (d.findBar && inst.searchState && inst.searchState.open) d.findBar.hidden = false;
-        if (surface.editor) {
+        if (showFilter) {
+            _thvRecomputeFilterSurface(surface, inst);
+        } else if (surface.editor) {
             requestAnimationFrame(() => {
                 if (!inst.disposed && surface.editor) {
                     surface.editor.refreshLayout();
@@ -1716,6 +2339,7 @@ function _thvRefreshSurfaceChrome(surface, inst) {
     }
     if (d.dirtyBadge) d.dirtyBadge.hidden = !inst.dirty;
     if (d.roBadge) d.roBadge.hidden = !effRo;
+    if (d.liveBadge) d.liveBadge.hidden = !inst.monitorActive;
 
     if (d.truncBanner) {
         const showLoadableTrunc = inst.truncated && !inst.overMaxBytes;
@@ -1746,6 +2370,9 @@ function _thvRefreshSurfaceChrome(surface, inst) {
         if (inst.isLikelyBinary) {
             msgs.push(t('txt_binary_warn'));
         }
+        if (inst.monitorActive && inst.monitorPausedDirty) {
+            msgs.push(t('txted_monitor_dirty_paused'));
+        }
         d.warnBanner.hidden = msgs.length === 0;
         d.warnMsg.textContent = msgs.join(' ');
     }
@@ -1757,13 +2384,28 @@ function _thvRefreshSurfaceChrome(surface, inst) {
     if (d.saveAsBtn) {
         d.saveAsBtn.disabled = Boolean(inst.saving || inst.truncated || inst.overMaxBytes);
     }
+    const showFilterView = !inst.diffOpen && _thvIsFilterViewActive(inst);
+    const wasFilterHidden = Boolean(d.filterView && d.filterView.hidden);
     if (inst.diffOpen) {
         if (d.editorHost) d.editorHost.hidden = true;
+        if (d.filterView) d.filterView.hidden = true;
         if (d.diffView) d.diffView.hidden = false;
         _thvRenderTextDiffSurface(surface, inst);
+    } else if (showFilterView) {
+        if (d.editorHost) d.editorHost.hidden = true;
+        if (d.diffView) d.diffView.hidden = true;
+        if (d.filterView) d.filterView.hidden = false;
+        if (wasFilterHidden) {
+            requestAnimationFrame(() => {
+                if (!inst.disposed && _thvIsFilterViewActive(inst)) {
+                    _thvRenderFilterViewport(surface, inst);
+                }
+            });
+        }
     } else {
         if (d.editorHost) d.editorHost.hidden = false;
         if (d.diffView) d.diffView.hidden = true;
+        if (d.filterView) d.filterView.hidden = true;
     }
     if (d.diffBtn) {
         d.diffBtn.disabled = Boolean(inst.saving || (!inst.dirty && !inst.diffOpen));
@@ -1787,6 +2429,11 @@ function _thvRefreshSurfaceChrome(surface, inst) {
         d.roToggleBtn.innerHTML = effRo ? (ICONS.lock || '') : (ICONS.unlock || ICONS.lock || '');
         d.roToggleBtn.setAttribute('data-tooltip', forcedRo ? t('tt_txted_readonly_forced') : t('tt_txted_readonly_lock'));
     }
+    if (d.monitorBtn) {
+        d.monitorBtn.classList.toggle('is-active', Boolean(inst.monitorActive));
+        d.monitorBtn.classList.toggle('is-monitoring', Boolean(inst.monitorActive));
+        d.monitorBtn.setAttribute('data-tooltip', inst.monitorActive ? t('tt_txted_monitor_on') : t('tt_txted_monitor'));
+    }
 
     if (d.eolBtn) {
         d.eolBtn.textContent = inst.lineEnding;
@@ -1804,6 +2451,7 @@ function _thvRefreshSurfaceChrome(surface, inst) {
     _thvSyncSectionSelect(surface, inst);
     _thvRefreshSurfaceCursor(surface, inst);
     _thvRefreshSearchUi(surface, inst);
+    _thvRefreshFilterBarUi(surface, inst);
 }
 
 function _thvCloseTextDiffAllSurfaces(inst) {
@@ -2140,6 +2788,9 @@ function _thvMountEditorSurface(inst, container, mode, initialDraft = null) {
         dom,
         editor: null,
         findTimer: null,
+        filterTimer: null,
+        filterScrollRaf: null,
+        filterData: { matches: [], totalLines: 0, error: null, highlightRe: null, rowHeight: _THV_FILTER_BASE_ROW_H, gutterPx: 46 },
         sections: [],
         lineCount: 1,
         cursorInfo: {
@@ -2175,6 +2826,9 @@ function _thvMountEditorSurface(inst, container, mode, initialDraft = null) {
                 if (s.dom && s.dom.zoomBtn) {
                     s.dom.zoomBtn.textContent = `${nextPct}%`;
                     s.dom.zoomBtn.classList.toggle('is-zoomed', nextPct !== 100);
+                }
+                if (_thvIsFilterViewActive(inst)) {
+                    _thvRenderFilterViewport(s, inst);
                 }
             }
         },
@@ -2239,9 +2893,10 @@ function _thvMountEditorSurface(inst, container, mode, initialDraft = null) {
     surface.cursorInfo = editor.getCursorInfo ? editor.getCursorInfo() : surface.cursorInfo;
     inst.editorDirty = Boolean(editor.isDirty ? editor.isDirty() : inst.editorDirty);
 
-    // Sync initial search UI values if rebinding or opening expanded modal
+    // Sync initial search & filter UI values if rebinding or opening expanded modal
     if (dom.findInput) dom.findInput.value = inst.searchState.query || '';
     if (dom.replaceInput) dom.replaceInput.value = inst.searchState.replaceText || '';
+    if (dom.filterInput && inst.filterState) dom.filterInput.value = inst.filterState.query || '';
 
     // Toolbar event bindings
     if (dom.loadFullBtn) {
@@ -2366,13 +3021,16 @@ function _thvMountEditorSurface(inst, container, mode, initialDraft = null) {
     if (dom.roToggleBtn) {
         dom.roToggleBtn.addEventListener('click', () => {
             if (_thvIsForcedReadOnly(inst)) return;
+            inst.monitorAutoLocked = false;
             if (inst.isLikelyBinary && inst.binaryLocked) {
                 inst.binaryLocked = false;
                 inst.userReadOnly = false;
                 showNotification(t('txted_binary_unlocked_warn'), 'warning', 4200);
             } else {
                 inst.userReadOnly = !inst.userReadOnly;
-                _thvWritePref('textReadOnly', inst.userReadOnly);
+                if (!inst.monitorActive) {
+                    _thvWritePref('textReadOnly', inst.userReadOnly);
+                }
             }
             const effRo = _thvIsEffectiveReadOnly(inst);
             const all = _thvAllSurfaces(inst);
@@ -2381,6 +3039,113 @@ function _thvMountEditorSurface(inst, container, mode, initialDraft = null) {
             }
             _thvRefreshAllSurfaceChrome(inst);
             if (surface.editor) surface.editor.focus();
+        });
+    }
+    if (dom.monitorBtn) {
+        dom.monitorBtn.addEventListener('click', () => {
+            _thvSetMonitorMode(inst, !inst.monitorActive);
+        });
+    }
+    if (dom.filterToggleBtn) {
+        dom.filterToggleBtn.addEventListener('click', () => {
+            if (inst.filterState && inst.filterState.open) {
+                _thvCloseFilterBar(surface, inst, { focusEditor: true });
+            } else {
+                _thvOpenFilterBar(surface, inst);
+            }
+        });
+    }
+    if (dom.filterInput) {
+        dom.filterInput.addEventListener('input', () => {
+            inst.filterState.query = dom.filterInput.value;
+            _thvScheduleFilter(surface, inst);
+        });
+        dom.filterInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                _thvCloseFilterBar(surface, inst, { focusEditor: true });
+            }
+        });
+    }
+    if (dom.filterCaseBtn) {
+        dom.filterCaseBtn.addEventListener('click', () => {
+            inst.filterState.caseSensitive = !inst.filterState.caseSensitive;
+            _thvRecomputeFilterAllSurfaces(inst);
+        });
+    }
+    if (dom.filterRegexBtn) {
+        dom.filterRegexBtn.addEventListener('click', () => {
+            inst.filterState.regex = !inst.filterState.regex;
+            _thvRecomputeFilterAllSurfaces(inst);
+        });
+    }
+    if (dom.filterInvertBtn) {
+        dom.filterInvertBtn.addEventListener('click', () => {
+            inst.filterState.invert = !inst.filterState.invert;
+            _thvRecomputeFilterAllSurfaces(inst);
+        });
+    }
+    if (dom.filterCopyBtn) {
+        dom.filterCopyBtn.addEventListener('click', async () => {
+            const matches = surface.filterData && Array.isArray(surface.filterData.matches) ? surface.filterData.matches : [];
+            if (matches.length === 0) return;
+            const text = matches.map((m) => m.text).join('\n');
+            if (await _thvCopyToClipboard(text)) {
+                showNotification(t('txted_filter_copied_toast', { count: _thvFormatCount(matches.length) }), 'success', 2400);
+            }
+        });
+    }
+    if (dom.filterClearBtn) {
+        dom.filterClearBtn.addEventListener('click', () => {
+            inst.filterState.query = '';
+            if (dom.filterInput) {
+                dom.filterInput.value = '';
+                dom.filterInput.focus();
+            }
+            _thvRecomputeFilterAllSurfaces(inst);
+        });
+    }
+    if (dom.filterCloseBtn) {
+        dom.filterCloseBtn.addEventListener('click', () => {
+            _thvCloseFilterBar(surface, inst, { focusEditor: true });
+        });
+    }
+    if (dom.filterShowFullBtn) {
+        dom.filterShowFullBtn.addEventListener('click', () => {
+            _thvCloseFilterBar(surface, inst, { focusEditor: true });
+        });
+    }
+    if (dom.filterBody) {
+        dom.filterBody.addEventListener('scroll', () => {
+            if (surface.filterScrollRaf !== null) return;
+            surface.filterScrollRaf = requestAnimationFrame(() => {
+                surface.filterScrollRaf = null;
+                if (!inst.disposed && _thvIsFilterViewActive(inst)) {
+                    _thvRenderFilterViewport(surface, inst);
+                }
+            });
+        });
+        dom.filterBody.addEventListener('dblclick', (e) => {
+            const rowEl = e.target && e.target.closest ? e.target.closest('[data-filter-line]') : null;
+            if (!rowEl) return;
+            const ln = Math.max(1, Number.parseInt(rowEl.getAttribute('data-filter-line'), 10) || 1);
+            _thvJumpFromFilterToLine(surface, inst, ln);
+        });
+        dom.filterBody.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const rowEl = e.target && e.target.closest ? e.target.closest('[data-filter-line]') : null;
+            _thvShowFilterContextMenu(surface, inst, e.clientX, e.clientY, rowEl);
+        });
+    }
+    if (dom.filterView) {
+        dom.filterView.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                _thvCloseFilterBar(surface, inst, { focusEditor: true });
+            }
         });
     }
     if (dom.copyBtn) {
@@ -2703,6 +3468,9 @@ function _thvMountEditorSurface(inst, container, mode, initialDraft = null) {
     if (inst.searchState.open && inst.searchState.query) {
         _thvApplySearchOnSurface(surface, inst, false);
     }
+    if (inst.filterState && inst.filterState.query) {
+        _thvRecomputeFilterSurface(surface, inst);
+    }
     refreshTooltips(container);
     return surface;
 }
@@ -2796,6 +3564,13 @@ function _thvRenderTextViewer(pane, entry, mountEl, opts = {}) {
         wholeWord: false,
         regex: false,
         inSelection: false
+    };
+    inst.filterState = {
+        open: false,
+        query: '',
+        caseSensitive: false,
+        regex: false,
+        invert: false
     };
     inst.onDirtyChange = (opts && typeof opts.onDirtyChange === 'function') ? opts.onDirtyChange : null;
 

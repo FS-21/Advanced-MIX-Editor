@@ -14,6 +14,7 @@ import {
     cloneLocation,
     isMixLocation,
     isBagLocation,
+    normalizeNewTabMode,
     locationsEqual,
     createPaneState,
     createExplorerTab,
@@ -68,8 +69,65 @@ let _tabsInitialized = false;
 const _TABS_TEAROFF_MARGIN_PX = 44;
 const _TABS_PROBE_INTERVAL_MS = 65;
 
+export async function resolveDefaultStartDir({ activePane = null } = {}) {
+    const mode = normalizeNewTabMode(state.prefs && state.prefs.newTabMode);
+    const activeDir = (activePane && activePane.location && activePane.location.kind === 'dir')
+        ? String(activePane.location.path || '').trim()
+        : '';
+    const customDir = (state.prefs && typeof state.prefs.newTabCustomDir === 'string')
+        ? state.prefs.newTabCustomDir.trim()
+        : '';
+    const exeDir = String(state.exeDir || '').trim();
+    const lastDir = String(state.lastDir || '').trim();
+    const fallbackDir = String(state.defaultDir || '').trim();
+
+    let ordered;
+    switch (mode) {
+        case 'custom':
+            ordered = [customDir, exeDir, lastDir, fallbackDir];
+            break;
+        case 'activeDir':
+            ordered = [activeDir, lastDir, exeDir, fallbackDir];
+            break;
+        case 'lastDir':
+            ordered = [lastDir, fallbackDir];
+            break;
+        case 'exeDir':
+        default:
+            ordered = [exeDir, lastDir, fallbackDir];
+            break;
+    }
+
+    const tried = new Set();
+    for (let i = 0; i < ordered.length; i++) {
+        const raw = ordered[i];
+        if (!raw) continue;
+        const key = raw.toLowerCase();
+        if (tried.has(key)) continue;
+        tried.add(key);
+        try {
+            const check = await api.inspect_path({ path: raw });
+            if (check && check.exists && check.isDir) {
+                return check.canonicalPath || raw;
+            }
+        } catch (_) {}
+    }
+
+    return fallbackDir || (state.drives && state.drives[0]) || '';
+}
+
 function _tabsDefaultLocation() {
-    const dir = state.lastDir || state.defaultDir || (state.drives && state.drives[0]) || '';
+    const mode = normalizeNewTabMode(state.prefs && state.prefs.newTabMode);
+    const customDir = (state.prefs && typeof state.prefs.newTabCustomDir === 'string')
+        ? state.prefs.newTabCustomDir.trim()
+        : '';
+    const dir = (mode === 'custom' && customDir)
+        || (mode === 'exeDir' && state.exeDir)
+        || state.lastDir
+        || state.exeDir
+        || state.defaultDir
+        || (state.drives && state.drives[0])
+        || '';
     return { kind: 'dir', path: dir };
 }
 
@@ -489,11 +547,8 @@ export async function openNewExplorerTab(location = null, opts = {}) {
     let targetLoc = location ? cloneLocation(location) : null;
     if (!targetLoc) {
         const curPane = getActivePane();
-        if (curPane && curPane.location && curPane.location.kind === 'dir') {
-            targetLoc = cloneLocation(curPane.location);
-        } else {
-            targetLoc = _tabsDefaultLocation();
-        }
+        const dir = await resolveDefaultStartDir({ activePane: curPane });
+        targetLoc = { kind: 'dir', path: dir };
     }
 
     const tab = createExplorerTab(targetLoc);
@@ -633,10 +688,10 @@ export async function closeTab(tabId, opts = {}) {
     _tabsCleanupTabResources(tab);
 
     if (state.tabs.length <= 1) {
-        // Keep at least one explorer tab open at default directory
+        // Keep at least one explorer tab open at default start directory
         state.tabs = [];
         state.activeTabId = null;
-        await openNewExplorerTab(_tabsDefaultLocation(), { activate: true });
+        await openNewExplorerTab(null, { activate: true });
         return;
     }
 
@@ -788,7 +843,7 @@ export async function closeAllTabs() {
     }
     state.tabs = [];
     state.activeTabId = null;
-    await openNewExplorerTab(_tabsDefaultLocation(), { activate: true });
+    await openNewExplorerTab(null, { activate: true });
 }
 
 export async function toggleSplitView(targetTab = null) {

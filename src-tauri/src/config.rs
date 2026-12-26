@@ -68,6 +68,19 @@ fn sanitize_session_restore_mode(raw: &str) -> String {
     }
 }
 
+fn default_new_tab_mode() -> String {
+    "exeDir".to_string()
+}
+
+fn sanitize_new_tab_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "lastdir" | "last_dir" => "lastDir".to_string(),
+        "activedir" | "active_dir" => "activeDir".to_string(),
+        "custom" => "custom".to_string(),
+        _ => "exeDir".to_string(),
+    }
+}
+
 fn default_text_syntax_mode() -> String {
     "auto".to_string()
 }
@@ -447,7 +460,13 @@ fn format_clean_zoom(val: f64) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct AppPrefs {
     #[serde(default = "default_true")]
-    pub show_type: bool,
+    pub show_type_disk: bool,
+    #[serde(default = "default_true")]
+    pub show_type_mix: bool,
+    #[serde(default = "default_true")]
+    pub show_type_map_pack: bool,
+    #[serde(default = "default_true")]
+    pub show_type_bag: bool,
     #[serde(default = "default_true")]
     pub show_id_hex: bool,
     #[serde(default)]
@@ -472,6 +491,10 @@ pub struct AppPrefs {
     pub single_instance_mode: String,
     #[serde(default = "default_session_restore_mode")]
     pub session_restore_mode: String,
+    #[serde(default = "default_new_tab_mode")]
+    pub new_tab_mode: String,
+    #[serde(default)]
+    pub new_tab_custom_dir: String,
     #[serde(default = "default_language")]
     pub language: String,
     #[serde(default = "default_audio_volume")]
@@ -649,7 +672,10 @@ pub struct AppPrefs {
 impl Default for AppPrefs {
     fn default() -> Self {
         Self {
-            show_type: true,
+            show_type_disk: true,
+            show_type_mix: true,
+            show_type_map_pack: true,
+            show_type_bag: true,
             show_id_hex: true,
             show_offset: false,
             show_inspector: true,
@@ -662,6 +688,8 @@ impl Default for AppPrefs {
             last_update_check_ts: 0,
             single_instance_mode: "tab".to_string(),
             session_restore_mode: "pinned".to_string(),
+            new_tab_mode: "exeDir".to_string(),
+            new_tab_custom_dir: String::new(),
             language: "en".to_string(),
             audio_volume: 80,
             audio_muted: false,
@@ -1497,7 +1525,13 @@ pub fn serialize_ini(config: &AppConfig) -> String {
             ));
         }
     }
-    out.push_str(&format!("ShowType={}\n", config.prefs.show_type));
+    out.push_str(&format!("ShowTypeDisk={}\n", config.prefs.show_type_disk));
+    out.push_str(&format!("ShowTypeMix={}\n", config.prefs.show_type_mix));
+    out.push_str(&format!(
+        "ShowTypeMapPack={}\n",
+        config.prefs.show_type_map_pack
+    ));
+    out.push_str(&format!("ShowTypeBag={}\n", config.prefs.show_type_bag));
     out.push_str(&format!("ShowIdHex={}\n", config.prefs.show_id_hex));
     out.push_str(&format!("ShowOffset={}\n", config.prefs.show_offset));
     out.push_str(&format!("ShowInspector={}\n", config.prefs.show_inspector));
@@ -1536,6 +1570,14 @@ pub fn serialize_ini(config: &AppConfig) -> String {
         "SessionRestoreMode={}\n",
         sanitize_session_restore_mode(&config.prefs.session_restore_mode)
     ));
+    out.push_str(&format!(
+        "NewTabMode={}\n",
+        sanitize_new_tab_mode(&config.prefs.new_tab_mode)
+    ));
+    let custom_start_dir = sanitize_ini_value(config.prefs.new_tab_custom_dir.trim());
+    if !custom_start_dir.is_empty() {
+        out.push_str(&format!("NewTabCustomDir={}\n", custom_start_dir));
+    }
     let lang = config.prefs.language.trim();
     let lang_out = if lang.is_empty() { "en" } else { lang };
     out.push_str(&format!("Language={}\n", sanitize_ini_value(lang_out)));
@@ -1956,6 +1998,11 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
 
     // Parse [General]
     if let Some(entries) = sections.get("General") {
+        let mut legacy_show_type: Option<bool> = None;
+        let mut has_type_disk = false;
+        let mut has_type_mix = false;
+        let mut has_type_map_pack = false;
+        let mut has_type_bag = false;
         for (k, v) in entries {
             match k.as_str() {
                 "LastDir" => cfg.last_dir = v.clone(),
@@ -1964,7 +2011,23 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                         .ok()
                         .and_then(|loc| sanitize_last_dest_location(Some(loc)));
                 }
-                "ShowType" => cfg.prefs.show_type = parse_bool(v, true),
+                "ShowType" => legacy_show_type = Some(parse_bool(v, true)),
+                "ShowTypeDisk" => {
+                    cfg.prefs.show_type_disk = parse_bool(v, true);
+                    has_type_disk = true;
+                }
+                "ShowTypeMix" => {
+                    cfg.prefs.show_type_mix = parse_bool(v, true);
+                    has_type_mix = true;
+                }
+                "ShowTypeMapPack" => {
+                    cfg.prefs.show_type_map_pack = parse_bool(v, true);
+                    has_type_map_pack = true;
+                }
+                "ShowTypeBag" => {
+                    cfg.prefs.show_type_bag = parse_bool(v, true);
+                    has_type_bag = true;
+                }
                 "ShowIdHex" => cfg.prefs.show_id_hex = parse_bool(v, true),
                 "ShowOffset" => cfg.prefs.show_offset = parse_bool(v, false),
                 "ShowInspector" => cfg.prefs.show_inspector = parse_bool(v, true),
@@ -1999,6 +2062,12 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                 "SessionRestoreMode" => {
                     cfg.prefs.session_restore_mode = sanitize_session_restore_mode(v);
                 }
+                "NewTabMode" => {
+                    cfg.prefs.new_tab_mode = sanitize_new_tab_mode(v);
+                }
+                "NewTabCustomDir" => {
+                    cfg.prefs.new_tab_custom_dir = v.clone();
+                }
                 "Language" => {
                     let norm = v.trim().to_ascii_lowercase();
                     if !norm.is_empty() {
@@ -2018,6 +2087,20 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                     cfg.prefs.column_order = sanitize_column_order(v.split(','));
                 }
                 _ => {}
+            }
+        }
+        if let Some(legacy) = legacy_show_type {
+            if !has_type_disk {
+                cfg.prefs.show_type_disk = legacy;
+            }
+            if !has_type_mix {
+                cfg.prefs.show_type_mix = legacy;
+            }
+            if !has_type_map_pack {
+                cfg.prefs.show_type_map_pack = legacy;
+            }
+            if !has_type_bag {
+                cfg.prefs.show_type_bag = legacy;
             }
         }
     }
@@ -2895,13 +2978,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_legacy_show_type_ini_fallback() {
+        let ini = "[General]\nShowType=false\nShowTypeMix=true\n";
+        let parsed = parse_ini(ini, "test.ini".to_string(), true);
+        assert_eq!(parsed.prefs.show_type_disk, false);
+        assert_eq!(parsed.prefs.show_type_mix, true);
+        assert_eq!(parsed.prefs.show_type_map_pack, false);
+        assert_eq!(parsed.prefs.show_type_bag, false);
+        assert_eq!(parsed.prefs.new_tab_mode, "exeDir");
+    }
+
+    #[test]
     fn test_ini_roundtrip() {
         let cfg = AppConfig {
             config_path: r"C:\Apps\Advanced-MIX-Editor.ini".to_string(),
             is_portable: true,
             last_dir: r"C:\Games\RA2".to_string(),
             prefs: AppPrefs {
-                show_type: false,
+                show_type_disk: false,
+                show_type_mix: true,
+                show_type_map_pack: false,
+                show_type_bag: true,
                 show_id_hex: true,
                 show_offset: true,
                 show_inspector: false,
@@ -2914,6 +3011,8 @@ mod tests {
                 last_update_check_ts: 1734272400000,
                 single_instance_mode: "window".to_string(),
                 session_restore_mode: "all".to_string(),
+                new_tab_mode: "custom".to_string(),
+                new_tab_custom_dir: r"D:\Mods\TS".to_string(),
                 language: "zh-hant".to_string(),
                 audio_volume: 65,
                 audio_muted: true,
@@ -3240,7 +3339,12 @@ mod tests {
 
         let parsed = parse_ini(&text, cfg.config_path.clone(), true);
         assert_eq!(parsed.last_dir, cfg.last_dir);
-        assert_eq!(parsed.prefs.show_type, false);
+        assert_eq!(parsed.prefs.show_type_disk, false);
+        assert_eq!(parsed.prefs.show_type_mix, true);
+        assert_eq!(parsed.prefs.show_type_map_pack, false);
+        assert_eq!(parsed.prefs.show_type_bag, true);
+        assert_eq!(parsed.prefs.new_tab_mode, "custom");
+        assert_eq!(parsed.prefs.new_tab_custom_dir, r"D:\Mods\TS");
         assert_eq!(parsed.prefs.show_offset, true);
         assert_eq!(parsed.prefs.show_inspector, false);
         assert_eq!(parsed.prefs.inspector_width, Some(420));

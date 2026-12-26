@@ -12,7 +12,6 @@ import {
     getEffectiveClipboardSummary,
     isMixLocation,
     isBagLocation,
-    resolveProfileForLocation,
     formatBytes,
     formatDate,
     savePersistedState
@@ -993,18 +992,6 @@ export function updateStatusBar() {
     selEl.textContent = selText;
 
     const badges = [];
-    const activeProfile = resolveProfileForLocation(pane.location);
-    if (activeProfile) {
-        const hasGame = activeProfile.game && activeProfile.game !== 'other';
-        const gCode = hasGame ? _uiGetGameShortLabel(activeProfile.game) : '';
-        const pillLabel = hasGame ? `${activeProfile.name} · ${gCode}` : activeProfile.name;
-        const modCls = activeProfile.isMod ? ' is-mod' : '';
-        const kindLabel = activeProfile.isMod
-            ? t('kind_mod')
-            : (hasGame ? t('kind_game') : t('kind_alias'));
-        const tip = t('tt_profile_pill', { kind: kindLabel, name: activeProfile.name, path: activeProfile.path });
-        badges.push(`<span class="profile-context-pill${modCls}" data-tooltip="${escapeHtml(tip)}">${escapeHtml(pillLabel)}</span>`);
-    }
     if (isMixLocation(pane.location) && pane.mixMeta) {
         const m = pane.mixMeta;
         badges.push(`<span class="meta-chip meta-chip-game" data-tooltip="${escapeHtml(t('tt_mix_game', { game: _uiGetGameLongLabel(m.game) }))}">${escapeHtml(_uiGetGameShortLabel(m.game))}</span>`);
@@ -1136,7 +1123,11 @@ export function updateToolbarState() {
         'toggle-split': isExplorer,
         'toggle-inspector': true,
         'toggle-tasks': true,
-        'toggle-col-type': true,
+        'col-type-menu': true,
+        'toggle-col-type-disk': true,
+        'toggle-col-type-mix': true,
+        'toggle-col-type-mappack': true,
+        'toggle-col-type-bag': true,
         'toggle-col-id': true,
         'toggle-col-offset': true,
         'reload-pane': isExplorer && hasLocation,
@@ -1159,7 +1150,10 @@ export function updateToolbarState() {
         'toggle-split': !!(isExplorer && tab.splitEnabled),
         'toggle-inspector': drawerOpen && _uiDrawerMode === 'inspector',
         'toggle-tasks': drawerOpen && _uiDrawerMode === 'tasks',
-        'toggle-col-type': state.prefs.showType !== false,
+        'toggle-col-type-disk': state.prefs.showTypeDisk !== false,
+        'toggle-col-type-mix': state.prefs.showTypeMix !== false,
+        'toggle-col-type-mappack': state.prefs.showTypeMapPack !== false,
+        'toggle-col-type-bag': state.prefs.showTypeBag !== false,
         'toggle-col-id': state.prefs.showIdHex !== false,
         'toggle-col-offset': !!state.prefs.showOffset,
         'toggle-splash': state.prefs.showSplash !== false

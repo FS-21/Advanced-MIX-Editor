@@ -13,6 +13,9 @@ import {
     cloneLocation,
     isMixLocation,
     isBagLocation,
+    getPaneViewKind,
+    isTypeColumnVisible,
+    setTypeColumnVisible,
     locationKey,
     locationRootKey,
     locationsEqual,
@@ -1007,7 +1010,7 @@ function _paneGetColumns(pane) {
         name: { id: 'name', label: t('pane_col_name'), cls: 'col-name' },
         size: { id: 'size', label: t('pane_col_size'), cls: 'col-size' }
     };
-    if (state.prefs.showType !== false) {
+    if (isTypeColumnVisible(pane.location)) {
         available.type = { id: 'type', label: t('pane_col_type'), cls: 'col-type' };
     }
     if (inMix && state.prefs.showIdHex !== false) {
@@ -1029,13 +1032,21 @@ function _paneGetColumns(pane) {
     return cols;
 }
 
-function _paneOpenColumnHeaderMenu(x, y) {
+function _paneOpenColumnHeaderMenu(x, y, pane = null) {
+    const loc = pane ? pane.location : null;
+    const viewKind = getPaneViewKind(loc);
+    const typeVisible = isTypeColumnVisible(loc);
+    const typeLabelKey = viewKind === 'bag'
+        ? 'col_ctx_show_type_bag'
+        : (viewKind === 'mapPack'
+            ? 'col_ctx_show_type_mappack'
+            : (viewKind === 'mix' ? 'col_ctx_show_type_mix' : 'col_ctx_show_type_disk'));
     const items = [
         {
-            label: t('col_ctx_show_type'),
-            icon: state.prefs.showType !== false ? 'check' : null,
+            label: t(typeLabelKey),
+            icon: typeVisible ? 'check' : null,
             onClick: () => {
-                state.prefs.showType = state.prefs.showType === false;
+                setTypeColumnVisible(viewKind, !typeVisible);
                 savePersistedState();
                 refreshActivePanesDom();
                 updateToolbarState();
@@ -1242,7 +1253,7 @@ function _paneRenderTableArea(pane, paneEl, tab) {
             e.preventDefault();
             e.stopPropagation();
             _paneActivateForTab(pane, tab);
-            _paneOpenColumnHeaderMenu(e.clientX, e.clientY);
+            _paneOpenColumnHeaderMenu(e.clientX, e.clientY, pane);
         });
         th.addEventListener('click', (e) => {
             e.stopPropagation();

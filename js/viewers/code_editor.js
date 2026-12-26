@@ -4282,6 +4282,46 @@ export function createCodeEditor(hostEl, options = {}) {
             return lines.length;
         },
 
+        getLines() {
+            return lines.slice();
+        },
+
+        isNearBottom(thresholdPx = 52) {
+            const maxScroll = Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
+            return (maxScroll - viewportEl.scrollTop) <= thresholdPx;
+        },
+
+        scrollToBottom() {
+            if (disposed) return;
+            _measureMetrics();
+            const maxScroll = Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
+            viewportEl.scrollTop = maxScroll;
+            gutterEl.scrollTop = maxScroll;
+            _renderNow();
+        },
+
+        getScrollPosition() {
+            return {
+                scrollTop: viewportEl.scrollTop,
+                scrollLeft: viewportEl.scrollLeft
+            };
+        },
+
+        setScrollPosition(scrollTop, scrollLeft) {
+            if (disposed) return;
+            const maxY = Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
+            if (Number.isFinite(Number(scrollTop))) {
+                const y = _cedClamp(Number(scrollTop), 0, maxY);
+                viewportEl.scrollTop = y;
+                gutterEl.scrollTop = y;
+            }
+            if (!wordWrap && Number.isFinite(Number(scrollLeft))) {
+                const maxX = Math.max(0, viewportEl.scrollWidth - viewportEl.clientWidth);
+                viewportEl.scrollLeft = _cedClamp(Number(scrollLeft), 0, maxX);
+            }
+            _renderNow();
+        },
+
         getCursorInfo() {
             return _getCursorInfoSnapshot();
         },

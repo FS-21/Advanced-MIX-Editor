@@ -75,6 +75,7 @@ import {
 } from './explorer/search.js';
 import {
     initTabs,
+    resolveDefaultStartDir,
     openNewExplorerTab,
     findTabForLocation,
     switchTab,
@@ -181,16 +182,7 @@ async function _mainCanCloseWindowForMerge() {
 }
 
 async function _mainResolveStartDir() {
-    let startDir = state.defaultDir;
-    if (state.lastDir) {
-        try {
-            const check = await api.inspect_path({ path: state.lastDir });
-            if (check && check.exists && check.isDir) {
-                startDir = check.canonicalPath || state.lastDir;
-            }
-        } catch (_) {}
-    }
-    return startDir;
+    return await resolveDefaultStartDir();
 }
 
 function _mainNormalizePipHookTarget(firstArg, secondArg, thirdArg) {
@@ -903,6 +895,7 @@ async function _mainBootstrap() {
         }
         state.drives = Array.isArray(initInfo && initInfo.drives) ? initInfo.drives : [];
         state.defaultDir = (initInfo && initInfo.defaultDir) ? initInfo.defaultDir : (state.drives[0] || '');
+        state.exeDir = (initInfo && typeof initInfo.exeDir === 'string') ? initInfo.exeDir : '';
         if (initInfo && typeof initInfo.fileAssociationsSupported === 'boolean') {
             state.fileAssociationsSupported = initInfo.fileAssociationsSupported;
         }

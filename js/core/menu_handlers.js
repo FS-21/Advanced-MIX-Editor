@@ -283,7 +283,7 @@ async function _menuOpenPreferences(initialTab = 'general') {
 }
 
 export async function dispatchAction(action) {
-    if (!action || action === 'new-menu') return;
+    if (!action || action === 'new-menu' || action === 'col-type-menu') return;
     _menuCloseTopMenus();
 
     const tab = getActiveTab();
@@ -482,8 +482,26 @@ export async function dispatchAction(action) {
         case 'pip-close-all':
             await closeAllPipWindows();
             break;
-        case 'toggle-col-type':
-            state.prefs.showType = state.prefs.showType === false;
+        case 'toggle-col-type-disk':
+            state.prefs.showTypeDisk = state.prefs.showTypeDisk === false;
+            savePersistedState();
+            refreshActivePanesDom();
+            updateToolbarState();
+            break;
+        case 'toggle-col-type-mix':
+            state.prefs.showTypeMix = state.prefs.showTypeMix === false;
+            savePersistedState();
+            refreshActivePanesDom();
+            updateToolbarState();
+            break;
+        case 'toggle-col-type-mappack':
+            state.prefs.showTypeMapPack = state.prefs.showTypeMapPack === false;
+            savePersistedState();
+            refreshActivePanesDom();
+            updateToolbarState();
+            break;
+        case 'toggle-col-type-bag':
+            state.prefs.showTypeBag = state.prefs.showTypeBag === false;
             savePersistedState();
             refreshActivePanesDom();
             updateToolbarState();

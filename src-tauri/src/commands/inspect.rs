@@ -2,7 +2,8 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -71,6 +72,14 @@ pub struct TextPreviewResponse {
     pub truncated: bool,
     pub line_count: usize,
     pub is_likely_binary: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaTargetStatResponse {
+    pub exists: bool,
+    pub size: u64,
+    pub modified_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -518,6 +527,55 @@ fn read_target_slice(target: &MediaTarget, offset: u64, max_len: usize) -> AmeRe
             Ok((total_size, bytes[start..end].to_vec()))
         }
     }
+}
+
+fn resolve_target_stat_path(target: &MediaTarget) -> Option<PathBuf> {
+    match target {
+        MediaTarget::Disk { path } => Some(PathBuf::from(path)),
+        MediaTarget::MixEntry { root_path, .. } => Some(PathBuf::from(root_path)),
+        MediaTarget::BagEntry {
+            parent, bag_name, ..
+        } => match parent.as_ref() {
+            Location::Dir { path } => Some(PathBuf::from(path).join(bag_name)),
+            Location::Mix { root_path, .. } => Some(PathBuf::from(root_path)),
+            Location::Bag { .. } => None,
+        },
+        MediaTarget::BuiltinPalette { .. } => None,
+    }
+}
+
+#[tauri::command]
+pub async fn stat_media_target(target: MediaTarget) -> AmeResult<MediaTargetStatResponse> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = resolve_target_stat_path(&target) else {
+            return Ok(MediaTargetStatResponse {
+                exists: false,
+                size: 0,
+                modified_ms: None,
+            });
+        };
+        match std::fs::metadata(&path) {
+            Ok(meta) => {
+                let modified_ms = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64);
+                Ok(MediaTargetStatResponse {
+                    exists: true,
+                    size: meta.len(),
+                    modified_ms,
+                })
+            }
+            Err(_) => Ok(MediaTargetStatResponse {
+                exists: false,
+                size: 0,
+                modified_ms: None,
+            }),
+        }
+    })
+    .await
+    .map_err(|e| AmeError::Io(format!("Task join error: {}", e)))?
 }
 
 #[tauri::command]

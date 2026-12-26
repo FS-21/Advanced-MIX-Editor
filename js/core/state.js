@@ -55,6 +55,7 @@ export const state = {
     },
     drives: [],
     defaultDir: '',
+    exeDir: '',
     lastDir: '',
     configPath: '',
     isPortable: true,
@@ -72,7 +73,10 @@ export const state = {
     lastViewerPalettes: {},
     shortcuts: {},
     prefs: {
-        showType: true,
+        showTypeDisk: true,
+        showTypeMix: true,
+        showTypeMapPack: true,
+        showTypeBag: true,
         showIdHex: true,
         showOffset: false,
         showInspector: true,
@@ -85,6 +89,8 @@ export const state = {
         lastUpdateCheckTs: 0,
         singleInstanceMode: 'tab',
         sessionRestoreMode: 'pinned',
+        newTabMode: 'exeDir',
+        newTabCustomDir: '',
         language: 'en',
         audioVolume: 80,
         audioMuted: false,
@@ -262,6 +268,66 @@ export function isMixLocation(loc) {
 
 export function isBagLocation(loc) {
     return !!(loc && loc.kind === 'bag');
+}
+
+export function isMapPackLocation(loc) {
+    if (!isMixLocation(loc)) return false;
+    const chain = Array.isArray(loc.nestedChain) ? loc.nestedChain : [];
+    const targetName = chain.length > 0
+        ? String(chain[chain.length - 1] && chain[chain.length - 1].name || '')
+        : String(loc.rootPath || '');
+    const lower = targetName.trim().toLowerCase();
+    return lower.endsWith('.mmx') || lower.endsWith('.yro');
+}
+
+export function getPaneViewKind(loc) {
+    if (isBagLocation(loc)) return 'bag';
+    if (isMapPackLocation(loc)) return 'mapPack';
+    if (isMixLocation(loc)) return 'mix';
+    return 'disk';
+}
+
+export function isTypeColumnVisible(loc) {
+    const p = state.prefs || {};
+    switch (getPaneViewKind(loc)) {
+        case 'bag':
+            return p.showTypeBag !== false;
+        case 'mapPack':
+            return p.showTypeMapPack !== false;
+        case 'mix':
+            return p.showTypeMix !== false;
+        case 'disk':
+        default:
+            return p.showTypeDisk !== false;
+    }
+}
+
+export function setTypeColumnVisible(kind, visible) {
+    if (!state.prefs || typeof state.prefs !== 'object') state.prefs = {};
+    const v = Boolean(visible);
+    switch (kind) {
+        case 'bag':
+            state.prefs.showTypeBag = v;
+            break;
+        case 'mapPack':
+            state.prefs.showTypeMapPack = v;
+            break;
+        case 'mix':
+            state.prefs.showTypeMix = v;
+            break;
+        case 'disk':
+        default:
+            state.prefs.showTypeDisk = v;
+            break;
+    }
+}
+
+export function normalizeNewTabMode(raw) {
+    const m = String(raw || '').trim().toLowerCase();
+    if (m === 'lastdir' || m === 'last_dir') return 'lastDir';
+    if (m === 'activedir' || m === 'active_dir') return 'activeDir';
+    if (m === 'custom') return 'custom';
+    return 'exeDir';
 }
 
 const _STATE_IMAGE_TYPES = new Set([
@@ -843,7 +909,10 @@ function _stateBuildConfigPayload() {
         isPortable: state.isPortable !== false,
         lastDir: state.lastDir || '',
         prefs: {
-            showType: state.prefs.showType !== false,
+            showTypeDisk: state.prefs.showTypeDisk !== false,
+            showTypeMix: state.prefs.showTypeMix !== false,
+            showTypeMapPack: state.prefs.showTypeMapPack !== false,
+            showTypeBag: state.prefs.showTypeBag !== false,
             showIdHex: state.prefs.showIdHex !== false,
             showOffset: !!state.prefs.showOffset,
             showInspector: state.prefs.showInspector !== false,
@@ -867,6 +936,10 @@ function _stateBuildConfigPayload() {
                 const m = String(state.prefs.sessionRestoreMode || '').trim().toLowerCase();
                 return (m === 'all' || m === 'clean') ? m : 'pinned';
             })(),
+            newTabMode: normalizeNewTabMode(state.prefs.newTabMode),
+            newTabCustomDir: typeof state.prefs.newTabCustomDir === 'string'
+                ? state.prefs.newTabCustomDir.trim()
+                : '',
             language: (typeof state.prefs.language === 'string' && state.prefs.language.trim())
                 ? state.prefs.language.trim().toLowerCase()
                 : 'en',
@@ -989,7 +1062,15 @@ function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
     }
 
     if (cfg.prefs && typeof cfg.prefs === 'object') {
-        if (typeof cfg.prefs.showType === 'boolean') state.prefs.showType = cfg.prefs.showType;
+        const legacyType = typeof cfg.prefs.showType === 'boolean' ? cfg.prefs.showType : null;
+        if (typeof cfg.prefs.showTypeDisk === 'boolean') state.prefs.showTypeDisk = cfg.prefs.showTypeDisk;
+        else if (legacyType !== null) state.prefs.showTypeDisk = legacyType;
+        if (typeof cfg.prefs.showTypeMix === 'boolean') state.prefs.showTypeMix = cfg.prefs.showTypeMix;
+        else if (legacyType !== null) state.prefs.showTypeMix = legacyType;
+        if (typeof cfg.prefs.showTypeMapPack === 'boolean') state.prefs.showTypeMapPack = cfg.prefs.showTypeMapPack;
+        else if (legacyType !== null) state.prefs.showTypeMapPack = legacyType;
+        if (typeof cfg.prefs.showTypeBag === 'boolean') state.prefs.showTypeBag = cfg.prefs.showTypeBag;
+        else if (legacyType !== null) state.prefs.showTypeBag = legacyType;
         if (typeof cfg.prefs.showIdHex === 'boolean') state.prefs.showIdHex = cfg.prefs.showIdHex;
         if (typeof cfg.prefs.showOffset === 'boolean') state.prefs.showOffset = cfg.prefs.showOffset;
         if (typeof cfg.prefs.showInspector === 'boolean') state.prefs.showInspector = cfg.prefs.showInspector;
@@ -1020,6 +1101,12 @@ function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
         if (typeof cfg.prefs.sessionRestoreMode === 'string') {
             const m = cfg.prefs.sessionRestoreMode.trim().toLowerCase();
             state.prefs.sessionRestoreMode = (m === 'all' || m === 'clean') ? m : 'pinned';
+        }
+        if (typeof cfg.prefs.newTabMode === 'string') {
+            state.prefs.newTabMode = normalizeNewTabMode(cfg.prefs.newTabMode);
+        }
+        if (typeof cfg.prefs.newTabCustomDir === 'string') {
+            state.prefs.newTabCustomDir = cfg.prefs.newTabCustomDir.trim();
         }
         if (typeof cfg.prefs.language === 'string' && cfg.prefs.language.trim()) {
             state.prefs.language = cfg.prefs.language.trim().toLowerCase();

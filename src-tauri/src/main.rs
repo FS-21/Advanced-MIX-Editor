@@ -322,7 +322,8 @@ fn main() {
             commands::audio::rename_bag_entry,
             commands::audio::delete_bag_entries,
             commands::audio::compact_bag,
-            // Text, Hex, CSF string table, LMD, GMD & GMC inspection and editing (9)
+            // Text, Hex, CSF string table, LMD, GMD & GMC inspection and editing (10)
+            commands::inspect::stat_media_target,
             commands::inspect::read_text_preview,
             commands::inspect::save_text_file,
             commands::inspect::read_hex_chunk,

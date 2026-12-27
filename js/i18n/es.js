@@ -542,6 +542,8 @@ export const LOCALE_ES = {
   "pane_kind_alias": "Alias",
   "pane_profile_tooltip": "{{kind}}: {{name}}\nRuta: {{path}}",
   "pane_mix_nested_tooltip": "\nAnidado: {{chain}}",
+  "pane_mix_click_copy_tip": "Haz clic para copiar la ruta completa",
+  "pane_path_copied": "Ruta copiada al portapapeles: {{path}}",
   "pane_chip_game_tip": "Formato de juego: {{game}}\nAlgoritmo hash de nombres y especificación de cabecera MIX detectados para este archivo.",
   "pane_chip_enc_tip": "Cabecera MIX cifrada\nLa tabla de archivos está protegida con cifrado Blowfish + RSA de Westwood.",
   "pane_chip_sha_ok_tip": "Checksum SHA-1 verificado ✓\nEl cuerpo del archivo coincide con el resumen SHA-1 guardado. Haz clic para volver a verificar.",

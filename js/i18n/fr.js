@@ -542,6 +542,8 @@ export const LOCALE_FR = {
   "pane_kind_alias": "Alias",
   "pane_profile_tooltip": "{{kind}} : {{name}}\nChemin : {{path}}",
   "pane_mix_nested_tooltip": "\nImbriqué : {{chain}}",
+  "pane_mix_click_copy_tip": "Cliquez pour copier le chemin complet",
+  "pane_path_copied": "Chemin copié dans le presse-papiers : {{path}}",
   "pane_chip_game_tip": "Format de jeu : {{game}}\nAlgorithme de hachage des noms et spécification d'en-tête MIX détectés pour cette archive.",
   "pane_chip_enc_tip": "En-tête MIX chiffré\nLa table des fichiers est protégée par le chiffrement Westwood Blowfish + RSA.",
   "pane_chip_sha_ok_tip": "Somme SHA-1 vérifiée ✓\nLe corps de l'archive correspond à l'empreinte SHA-1 stockée. Cliquez pour revérifier.",

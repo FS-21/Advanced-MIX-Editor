@@ -538,6 +538,8 @@ export const LOCALE_ZH_HANT = {
   "pane_kind_alias": "別名",
   "pane_profile_tooltip": "{{kind}}：{{name}}\n路徑：{{path}}",
   "pane_mix_nested_tooltip": "\n巢狀：{{chain}}",
+  "pane_mix_click_copy_tip": "按一下複製完整路徑",
+  "pane_path_copied": "路徑已複製到剪貼簿：{{path}}",
   "pane_chip_game_tip": "遊戲格式：{{game}}\n為此封存檔偵測到的檔名雜湊演算法與 MIX 標頭規格。",
   "pane_chip_enc_tip": "已加密 MIX 標頭\n檔案索引表受 Westwood Blowfish + RSA 加密保護。",
   "pane_chip_sha_ok_tip": "SHA-1 總和檢查碼有效 ✓\n封存檔主體與已儲存的 SHA-1 摘要相符。按一下重新驗證。",

@@ -539,6 +539,8 @@ export const LOCALE_EN = {
     "pane_kind_alias": "Alias",
     "pane_profile_tooltip": "{{kind}}: {{name}}\nPath: {{path}}",
     "pane_mix_nested_tooltip": "\nNested: {{chain}}",
+    "pane_mix_click_copy_tip": "Click to copy full path",
+    "pane_path_copied": "Path copied to clipboard: {{path}}",
     "pane_chip_game_tip": "Game Format: {{game}}\nFilename hashing algorithm and MIX header specification detected for this archive.",
     "pane_chip_enc_tip": "Encrypted MIX Header\nThe file table is protected with Westwood Blowfish + RSA encryption.",
     "pane_chip_sha_ok_tip": "SHA-1 Checksum Verified ✓\nArchive body matches the stored SHA-1 digest. Click to re-verify.",

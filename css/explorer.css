@@ -484,9 +484,29 @@
 .mix-header-chain {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 0;
     min-width: 0;
     flex: 1;
+    overflow: hidden;
+}
+
+.mix-context-wrap {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    flex: 0 10000 auto;
+    overflow: hidden;
+}
+
+.mix-context-wrap.is-collapsed {
+    display: none;
+}
+
+.mix-ancestor-wrap {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    flex: 0 1 auto;
     overflow: hidden;
 }
 
@@ -500,7 +520,14 @@
     cursor: pointer;
     padding: 1px 4px;
     border-radius: 3px;
+    min-width: 0;
+    flex: 0 1 auto;
     transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.mix-header-name.is-current {
+    flex: 0 0 auto;
+    max-width: 100%;
 }
 
 .mix-header-name:hover {
@@ -513,6 +540,11 @@
     opacity: 0.7;
     font-size: 12px;
     flex-shrink: 0;
+    margin: 0 2px;
+}
+
+.mix-context-wrap > .mix-chain-sep {
+    margin: 0 2px 0 6px;
 }
 
 .mix-meta-chips {
@@ -1041,7 +1073,7 @@
     line-height: 1.5;
 }
 
-/* Context Awareness Pill (Pane Header & Status Bar) */
+/* Context Awareness Pill (Pane Header) */
 .profile-context-pill {
     display: inline-flex;
     align-items: center;
@@ -1055,10 +1087,18 @@
     border: 1px solid rgba(0, 255, 170, 0.48);
     color: #81ffe0;
     white-space: nowrap;
-    max-width: 220px;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    flex: 0 1 auto;
+}
+
+.profile-context-pill-text {
+    display: block;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .profile-context-pill.is-mod {

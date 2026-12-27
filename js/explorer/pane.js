@@ -361,7 +361,32 @@ function _paneBuildContextPillHtml(location) {
     const modCls = profile.isMod ? ' is-mod' : '';
     const kindLabel = profile.isMod ? t('pane_kind_mod') : (hasGame ? t('pane_kind_game') : t('pane_kind_alias'));
     const tip = t('pane_profile_tooltip', { kind: kindLabel, name: profile.name, path: profile.path });
-    return `<span class="profile-context-pill${modCls}" data-tooltip="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
+    return `<span class="profile-context-pill${modCls}" data-tooltip="${escapeHtml(tip)}"><span class="profile-context-pill-text">${escapeHtml(label)}</span></span>`;
+}
+
+async function _paneCopyTextToClipboard(text) {
+    const val = String(text ?? '');
+    if (!val) return false;
+    try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(val);
+            return true;
+        }
+    } catch (_) {}
+    try {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.pointerEvents = 'none';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return !!ok;
+    } catch (_) {
+        return false;
+    }
 }
 
 function _paneFormatMixTooltip(location) {
@@ -473,8 +498,52 @@ function _paneIsRowCutPending(pane, entry) {
    HEADER RENDERING
    ========================================================================== */
 
+function _paneDisconnectHeaderObserver(headerEl) {
+    if (headerEl && headerEl._mixChainResizeObserver) {
+        try {
+            headerEl._mixChainResizeObserver.disconnect();
+        } catch (_) {}
+        headerEl._mixChainResizeObserver = null;
+    }
+}
+
+function _paneBindMixContextCollapse(headerEl) {
+    _paneDisconnectHeaderObserver(headerEl);
+    if (!headerEl) return;
+    const chainEl = headerEl.querySelector('.mix-header-chain');
+    const wrapEl = chainEl ? chainEl.querySelector('.mix-context-wrap') : null;
+    if (!chainEl || !wrapEl) return;
+
+    const updateCollapse = () => {
+        const totalW = chainEl.clientWidth;
+        if (totalW <= 0) return;
+        let neededW = 0;
+        const children = chainEl.children;
+        for (let i = 0; i < children.length; i++) {
+            const ch = children[i];
+            if (ch === wrapEl) continue;
+            if (ch.classList.contains('mix-ancestor-wrap')) {
+                const nm = ch.querySelector('.mix-header-name');
+                const sep = ch.querySelector('.mix-chain-sep');
+                neededW += (nm ? nm.scrollWidth : 0) + (sep ? (sep.offsetWidth + 4) : 0);
+            } else {
+                neededW += ch.scrollWidth;
+            }
+        }
+        wrapEl.classList.toggle('is-collapsed', (totalW - neededW) < 46);
+    };
+
+    updateCollapse();
+    if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(() => updateCollapse());
+        ro.observe(chainEl);
+        headerEl._mixChainResizeObserver = ro;
+    }
+}
+
 function _panePopulateHeader(pane, headerEl, tab) {
     if (!headerEl) return;
+    _paneDisconnectHeaderObserver(headerEl);
     const loc = pane.location;
     const inMix = isMixLocation(loc);
     const inBag = isBagLocation(loc);
@@ -482,7 +551,9 @@ function _panePopulateHeader(pane, headerEl, tab) {
     const canForward = Array.isArray(pane.history) && pane.historyIndex < pane.history.length - 1;
     const canUp = !!pane.parentLocation;
 
-    const contextPillHtml = (inMix || inBag) ? _paneBuildContextPillHtml(loc) : '';
+    const contextPillHtml = (inMix || (inBag && loc.parent && loc.parent.kind === 'mix'))
+        ? _paneBuildContextPillHtml(loc)
+        : '';
 
     let centerHtml = '';
     let rightActionsHtml = '';
@@ -491,33 +562,40 @@ function _panePopulateHeader(pane, headerEl, tab) {
         const fullTip = _paneFormatBagTooltip(loc);
         const chainParts = [];
         const parent = loc.parent;
+        let bagCopyPath = '';
         if (parent && parent.kind === 'mix') {
+            if (contextPillHtml) {
+                chainParts.push(
+                    `<span class="mix-context-wrap">${contextPillHtml}<span class="mix-chain-sep">›</span></span>`
+                );
+            }
+            bagCopyPath = String(parent.rootPath || '');
             const rootName = basenameOfPath(parent.rootPath) || parent.rootPath;
             chainParts.push(
-                `<span class="mix-header-name" data-bag-mix-depth="0" data-tooltip="${escapeHtml(fullTip)}">${escapeHtml(rootName)}</span>`
+                `<span class="mix-ancestor-wrap"><span class="mix-header-name" data-bag-mix-depth="0" data-tooltip="${escapeHtml(parent.rootPath || fullTip)}">${escapeHtml(rootName)}</span><span class="mix-chain-sep">›</span></span>`
             );
             const pChain = Array.isArray(parent.nestedChain) ? parent.nestedChain : [];
             for (let i = 0; i < pChain.length; i++) {
                 const step = pChain[i];
                 const stepLabel = step.name || `0x${(step.id >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
-                chainParts.push('<span class="mix-chain-sep">›</span>');
                 chainParts.push(
-                    `<span class="mix-header-name" data-bag-mix-depth="${i + 1}" data-tooltip="${escapeHtml(fullTip)}">${escapeHtml(stepLabel)}</span>`
+                    `<span class="mix-ancestor-wrap"><span class="mix-header-name" data-bag-mix-depth="${i + 1}" data-tooltip="${escapeHtml(fullTip)}">${escapeHtml(stepLabel)}</span><span class="mix-chain-sep">›</span></span>`
                 );
             }
-            chainParts.push('<span class="mix-chain-sep">›</span>');
         } else if (parent && parent.kind === 'dir') {
+            bagCopyPath = joinDiskPath(parent.path, loc.bagName || '');
             const segs = _paneSplitBreadcrumbs(parent.path);
             for (let i = 0; i < segs.length; i++) {
-                if (i > 0) chainParts.push('<span class="mix-chain-sep">›</span>');
                 chainParts.push(
-                    `<span class="mix-header-name" data-bag-dir-path="${escapeHtml(segs[i].path)}" data-tooltip="${escapeHtml(segs[i].path)}">${escapeHtml(segs[i].label)}</span>`
+                    `<span class="mix-ancestor-wrap"><span class="mix-header-name" data-bag-dir-path="${escapeHtml(segs[i].path)}" data-tooltip="${escapeHtml(segs[i].path)}">${escapeHtml(segs[i].label)}</span><span class="mix-chain-sep">›</span></span>`
                 );
             }
-            chainParts.push('<span class="mix-chain-sep">›</span>');
         }
+        const bagCopyTip = bagCopyPath
+            ? `${fullTip}\n${t('pane_mix_click_copy_tip')}`
+            : fullTip;
         chainParts.push(
-            `<span class="mix-header-name" data-tooltip="${escapeHtml(fullTip)}">${escapeHtml(loc.bagName || '')}</span>`
+            `<span class="mix-header-name is-current" data-copy-path="${escapeHtml(bagCopyPath)}" data-tooltip="${escapeHtml(bagCopyTip)}">${escapeHtml(loc.bagName || '')}</span>`
         );
 
         const bm = pane.bagMeta;
@@ -548,8 +626,7 @@ function _panePopulateHeader(pane, headerEl, tab) {
             <div class="pane-location-bar is-mix" data-tooltip="${escapeHtml(fullTip)}">
                 <span class="meta-chip meta-chip-bag" data-tooltip="${escapeHtml(badgeTip)}">BAG</span>
                 <div class="mix-header-chain">${chainParts.join('')}</div>
-                ${contextPillHtml}
-                <div class="mix-meta-chips">${chips.join('')}</div>
+                ${chips.length > 0 ? `<div class="mix-meta-chips">${chips.join('')}</div>` : ''}
             </div>
         `;
         rightActionsHtml = (bm && Number(bm.deadBytes || 0) > 0)
@@ -558,23 +635,44 @@ function _panePopulateHeader(pane, headerEl, tab) {
     } else if (inMix) {
         const rootName = basenameOfPath(loc.rootPath) || loc.rootPath;
         const fullTip = _paneFormatMixTooltip(loc);
-        const chainParts = [`<span class="mix-header-name" data-mix-depth="0" data-tooltip="${escapeHtml(fullTip)}">${escapeHtml(rootName)}</span>`];
+        const copyPath = String(loc.rootPath || '');
+        const copyTip = copyPath
+            ? `${fullTip}\n${t('pane_mix_click_copy_tip')}`
+            : fullTip;
         const chain = Array.isArray(loc.nestedChain) ? loc.nestedChain : [];
-        for (let i = 0; i < chain.length; i++) {
-            const step = chain[i];
-            const stepLabel = step.name || `0x${(step.id >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
-            chainParts.push('<span class="mix-chain-sep">›</span>');
+        const chainParts = [];
+        if (contextPillHtml) {
             chainParts.push(
-                `<span class="mix-header-name" data-mix-depth="${i + 1}" data-tooltip="${escapeHtml(fullTip)}">${escapeHtml(stepLabel)}</span>`
+                `<span class="mix-context-wrap">${contextPillHtml}<span class="mix-chain-sep">›</span></span>`
             );
+        }
+        if (chain.length === 0) {
+            chainParts.push(
+                `<span class="mix-header-name is-current" data-mix-depth="0" data-copy-path="${escapeHtml(copyPath)}" data-tooltip="${escapeHtml(copyTip)}">${escapeHtml(rootName)}</span>`
+            );
+        } else {
+            chainParts.push(
+                `<span class="mix-ancestor-wrap"><span class="mix-header-name" data-mix-depth="0" data-tooltip="${escapeHtml(copyPath || rootName)}">${escapeHtml(rootName)}</span><span class="mix-chain-sep">›</span></span>`
+            );
+            for (let i = 0; i < chain.length; i++) {
+                const step = chain[i];
+                const stepLabel = step.name || `0x${(step.id >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+                const isLast = i === chain.length - 1;
+                if (isLast) {
+                    chainParts.push(
+                        `<span class="mix-header-name is-current" data-mix-depth="${i + 1}" data-copy-path="${escapeHtml(copyPath)}" data-tooltip="${escapeHtml(copyTip)}">${escapeHtml(stepLabel)}</span>`
+                    );
+                } else {
+                    chainParts.push(
+                        `<span class="mix-ancestor-wrap"><span class="mix-header-name" data-mix-depth="${i + 1}" data-tooltip="${escapeHtml(fullTip)}">${escapeHtml(stepLabel)}</span><span class="mix-chain-sep">›</span></span>`
+                    );
+                }
+            }
         }
 
         const m = pane.mixMeta;
         const chips = [];
         if (m) {
-            chips.push(
-                `<span class="meta-chip meta-chip-game" data-tooltip="${escapeHtml(t('pane_chip_game_tip', { game: _paneGetGameLong(m.game) }))}">${escapeHtml(_paneGetGameShort(m.game))}</span>`
-            );
             if (m.isEncrypted) {
                 chips.push(`<span class="meta-chip meta-chip-enc" data-tooltip="${escapeHtml(t('pane_chip_enc_tip'))}">ENC</span>`);
             }
@@ -596,8 +694,7 @@ function _panePopulateHeader(pane, headerEl, tab) {
             <div class="pane-location-bar is-mix" data-tooltip="${escapeHtml(fullTip)}">
                 <span class="mix-badge">MIX</span>
                 <div class="mix-header-chain">${chainParts.join('')}</div>
-                ${contextPillHtml}
-                <div class="mix-meta-chips">${chips.join('')}</div>
+                ${chips.length > 0 ? `<div class="mix-meta-chips">${chips.join('')}</div>` : ''}
             </div>
         `;
         rightActionsHtml = '';
@@ -776,10 +873,22 @@ function _panePopulateHeader(pane, headerEl, tab) {
                 );
             });
         });
+        headerEl.querySelectorAll('[data-copy-path]').forEach((copyEl) => {
+            copyEl.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                _paneActivateForTab(pane, tab);
+                const copyPath = copyEl.getAttribute('data-copy-path') || '';
+                if (!copyPath) return;
+                const ok = await _paneCopyTextToClipboard(copyPath);
+                if (ok) {
+                    showNotification(t('pane_path_copied', { path: copyPath }), 'success', 2600);
+                }
+            });
+        });
     } else {
-        // Click any ancestor step in nested MIX chain to navigate back up
+        // Click ancestor steps in nested MIX chain to navigate back up; click current MIX name to copy full path
         headerEl.querySelectorAll('.mix-header-name').forEach((stepEl) => {
-            stepEl.addEventListener('click', (e) => {
+            stepEl.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 _paneActivateForTab(pane, tab);
                 const depth = Number(stepEl.getAttribute('data-mix-depth'));
@@ -794,9 +903,20 @@ function _panePopulateHeader(pane, headerEl, tab) {
                         },
                         { pushHistory: true }
                     );
+                } else {
+                    const copyPath = stepEl.getAttribute('data-copy-path') || String(loc.rootPath || '');
+                    if (!copyPath) return;
+                    const ok = await _paneCopyTextToClipboard(copyPath);
+                    if (ok) {
+                        showNotification(t('pane_path_copied', { path: copyPath }), 'success', 2600);
+                    }
                 }
             });
         });
+    }
+
+    if (inMix || inBag) {
+        _paneBindMixContextCollapse(headerEl);
     }
 
     refreshTooltips(headerEl);

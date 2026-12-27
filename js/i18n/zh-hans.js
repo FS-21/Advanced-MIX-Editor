@@ -538,6 +538,8 @@ export const LOCALE_ZH_HANS = {
   "pane_kind_alias": "别名",
   "pane_profile_tooltip": "{{kind}}：{{name}}\n路径：{{path}}",
   "pane_mix_nested_tooltip": "\n嵌套：{{chain}}",
+  "pane_mix_click_copy_tip": "点击复制完整路径",
+  "pane_path_copied": "路径已复制到剪贴板：{{path}}",
   "pane_chip_game_tip": "游戏格式：{{game}}\n为此归档检测到的文件名哈希算法与 MIX 文件头规范。",
   "pane_chip_enc_tip": "已加密 MIX 文件头\n文件索引表受 Westwood Blowfish + RSA 加密保护。",
   "pane_chip_sha_ok_tip": "SHA-1 校验和有效 ✓\n归档正文与已存储的 SHA-1 摘要一致。点击重新验证。",

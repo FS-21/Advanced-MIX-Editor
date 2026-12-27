@@ -538,6 +538,8 @@ export const LOCALE_RU = {
   "pane_kind_alias": "Псевдоним",
   "pane_profile_tooltip": "{{kind}}: {{name}}\nПуть: {{path}}",
   "pane_mix_nested_tooltip": "\nВложено: {{chain}}",
+  "pane_mix_click_copy_tip": "Нажмите, чтобы скопировать полный путь",
+  "pane_path_copied": "Путь скопирован в буфер обмена: {{path}}",
   "pane_chip_game_tip": "Формат игры: {{game}}\nАлгоритм хэширования имён и спецификация заголовка MIX для этого архива.",
   "pane_chip_enc_tip": "Зашифрованный заголовок MIX\nТаблица файлов защищена шифрованием Westwood Blowfish + RSA.",
   "pane_chip_sha_ok_tip": "Контрольная сумма SHA-1 верна ✓\nТело архива совпадает с сохранённым хэшем SHA-1. Нажмите для повторной проверки.",

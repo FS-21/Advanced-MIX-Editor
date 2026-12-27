@@ -538,6 +538,8 @@ export const LOCALE_DE = {
   "pane_kind_alias": "Alias",
   "pane_profile_tooltip": "{{kind}}: {{name}}\nPfad: {{path}}",
   "pane_mix_nested_tooltip": "\nVerschachtelt: {{chain}}",
+  "pane_mix_click_copy_tip": "Klicken, um den vollständigen Pfad zu kopieren",
+  "pane_path_copied": "Pfad in die Zwischenablage kopiert: {{path}}",
   "pane_chip_game_tip": "Spielformat: {{game}}\nFür dieses Archiv erkannter Dateinamen-Hash-Algorithmus und MIX-Kopfzeilenspezifikation.",
   "pane_chip_enc_tip": "Verschlüsselte MIX-Kopfzeile\nDie Dateitabelle ist mit Westwoods Blowfish- + RSA-Verschlüsselung geschützt.",
   "pane_chip_sha_ok_tip": "SHA-1-Prüfsumme verifiziert ✓\nArchivkörper stimmt mit dem gespeicherten SHA-1-Hash überein. Klicken zum erneuten Prüfen.",

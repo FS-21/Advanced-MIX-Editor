@@ -1852,24 +1852,45 @@ function _tmpvPaintThumbCanvas(canvas, rec) {
         return;
     }
     canvas.hidden = false;
-    if (canvas.width !== rec.w || canvas.height !== rec.h) {
-        canvas.width = rec.w;
-        canvas.height = rec.h;
+    const dpr = getDevicePixelRatio();
+    const boxEl = canvas.parentElement;
+    const boxCssW = (boxEl && boxEl.clientWidth > 0) ? boxEl.clientWidth : _TMPV_THUMB_MAX_W;
+    const boxCssH = (boxEl && boxEl.clientHeight > 0) ? boxEl.clientHeight : _TMPV_THUMB_MAX_H;
+    const boxPhysW = Math.max(1, Math.round(boxCssW * dpr));
+    const boxPhysH = Math.max(1, Math.round(boxCssH * dpr));
+
+    if (canvas.width !== boxPhysW || canvas.height !== boxPhysH) {
+        canvas.width = boxPhysW;
+        canvas.height = boxPhysH;
     }
+    canvas.style.width = `${boxPhysW / dpr}px`;
+    canvas.style.height = `${boxPhysH / dpr}px`;
+
     const g = canvas.getContext('2d');
     if (g) {
-        g.clearRect(0, 0, rec.w, rec.h);
+        g.clearRect(0, 0, boxPhysW, boxPhysH);
         const img = new ImageData(new Uint8ClampedArray(rec.rgba), rec.w, rec.h);
-        g.putImageData(img, 0, 0);
+        if (rec.w <= boxPhysW && rec.h <= boxPhysH) {
+            const dx = Math.floor((boxPhysW - rec.w) / 2);
+            const dy = Math.floor((boxPhysH - rec.h) / 2);
+            g.putImageData(img, dx, dy);
+        } else {
+            const scale = Math.min(1, boxPhysW / rec.w, boxPhysH / rec.h);
+            const drawW = Math.max(1, Math.round(rec.w * scale));
+            const drawH = Math.max(1, Math.round(rec.h * scale));
+            const dx = Math.floor((boxPhysW - drawW) / 2);
+            const dy = Math.floor((boxPhysH - drawH) / 2);
+            const off = document.createElement('canvas');
+            off.width = rec.w;
+            off.height = rec.h;
+            const og = off.getContext('2d');
+            if (og) {
+                og.putImageData(img, 0, 0);
+                g.imageSmoothingEnabled = false;
+                g.drawImage(off, 0, 0, rec.w, rec.h, dx, dy, drawW, drawH);
+            }
+        }
     }
-    const dpr = getDevicePixelRatio();
-    const maxPhysW = Math.max(1, Math.round(_TMPV_THUMB_MAX_W * dpr));
-    const maxPhysH = Math.max(1, Math.round(_TMPV_THUMB_MAX_H * dpr));
-    const scale = Math.min(1, maxPhysW / rec.w, maxPhysH / rec.h);
-    const physW = Math.max(1, Math.round(rec.w * scale));
-    const physH = Math.max(1, Math.round(rec.h * scale));
-    canvas.style.width = `${physW / dpr}px`;
-    canvas.style.height = `${physH / dpr}px`;
     snapElementToPixel(canvas);
 }
 
@@ -8490,6 +8511,11 @@ function _tmpvMountSurface(ctx, container, mode) {
     bindCollapsible(d.stripHdr, () => {
         ctx.stripOpen = !ctx.stripOpen;
         _tmpvRefreshAllChrome(ctx);
+        if (ctx.stripOpen) {
+            requestAnimationFrame(() => {
+                if (!ctx.disposed) _tmpvSnapSurfaceThumbs(surface);
+            });
+        }
     });
     d.actBtns.forEach((btn) => {
         btn.addEventListener('click', () => {

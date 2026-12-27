@@ -1874,14 +1874,60 @@ export function getDevicePixelRatio() {
 
 export function snapElementToPixel(el) {
     if (!el || typeof document === 'undefined' || !document.contains(el)) return;
-    el.style.transform = '';
     const dpr = getDevicePixelRatio();
+    // Avoid CSS transform on canvas elements or wrappers: in Chromium/WebView2 D3D11
+    // compositing, fractional translate() can stack on top of Blink's own ReplacedPainter
+    // pixel snap and shift the GPU quad onto a .5 texel boundary. Snap via layout offsets.
+    if (el.style.transform) el.style.transform = '';
+    const cs = (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function')
+        ? window.getComputedStyle(el)
+        : null;
+    const pos = cs ? cs.position : '';
+
+    if (pos === 'absolute' || pos === 'fixed') {
+        const prevX = Number(el.dataset.ameSnapX) || 0;
+        const prevY = Number(el.dataset.ameSnapY) || 0;
+        if (prevX !== 0 && el.style.left === el.dataset.ameSnapAppliedLeft) {
+            const curL = parseFloat(el.style.left);
+            if (Number.isFinite(curL)) el.style.left = `${curL - prevX}px`;
+            el.dataset.ameSnapX = '0';
+        }
+        if (prevY !== 0 && el.style.top === el.dataset.ameSnapAppliedTop) {
+            const curT = parseFloat(el.style.top);
+            if (Number.isFinite(curT)) el.style.top = `${curT - prevY}px`;
+            el.dataset.ameSnapY = '0';
+        }
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return;
+        const dx = (Math.round(rect.left * dpr) / dpr) - rect.left;
+        const dy = (Math.round(rect.top * dpr) / dpr) - rect.top;
+        if (Math.abs(dx) > 0.001) {
+            const baseL = parseFloat(el.style.left);
+            const resolvedL = Number.isFinite(baseL) ? baseL : (cs ? (parseFloat(cs.left) || 0) : 0);
+            el.style.left = `${resolvedL + dx}px`;
+            el.dataset.ameSnapX = String(dx);
+            el.dataset.ameSnapAppliedLeft = el.style.left;
+        }
+        if (Math.abs(dy) > 0.001) {
+            const baseT = parseFloat(el.style.top);
+            const resolvedT = Number.isFinite(baseT) ? baseT : (cs ? (parseFloat(cs.top) || 0) : 0);
+            el.style.top = `${resolvedT + dy}px`;
+            el.dataset.ameSnapY = String(dy);
+            el.dataset.ameSnapAppliedTop = el.style.top;
+        }
+        return;
+    }
+
+    el.style.left = '';
+    el.style.top = '';
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
-    const fracX = rect.left - (Math.round(rect.left * dpr) / dpr);
-    const fracY = rect.top - (Math.round(rect.top * dpr) / dpr);
-    if (Math.abs(fracX) > 0.001 || Math.abs(fracY) > 0.001) {
-        el.style.transform = `translate(${-fracX}px, ${-fracY}px)`;
+    const dx = (Math.round(rect.left * dpr) / dpr) - rect.left;
+    const dy = (Math.round(rect.top * dpr) / dpr) - rect.top;
+    if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) {
+        if (pos === 'static') el.style.position = 'relative';
+        if (Math.abs(dx) > 0.001) el.style.left = `${dx}px`;
+        if (Math.abs(dy) > 0.001) el.style.top = `${dy}px`;
     }
 }
 

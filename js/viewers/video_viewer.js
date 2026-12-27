@@ -1135,6 +1135,8 @@ function _vvMountPlayerHost(ctx) {
             el.style.width = '';
             el.style.height = '';
             el.style.transform = '';
+            el.style.left = '';
+            el.style.top = '';
             return;
         }
         const pair = engine.getAspectPair();

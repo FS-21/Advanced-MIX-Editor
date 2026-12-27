@@ -37,7 +37,8 @@ import {
     refreshTooltips,
     hideAllPopups,
     toggleInspectorDrawer,
-    createZoomStepper
+    createZoomStepper,
+    snapElementToPixel
 } from '../core/ui.js';
 import {
     _dlgIsBuiltinPaletteTarget,
@@ -727,15 +728,7 @@ function _mvDecodeBinaryRgba(buffer) {
    ========================================================================== */
 
 function _mvSnapCanvasWrapper(wrapEl) {
-    if (!wrapEl || !document.contains(wrapEl)) return;
-    const dpr = window.devicePixelRatio || 1;
-    wrapEl.style.transform = '';
-    const rect = wrapEl.getBoundingClientRect();
-    const fracX = rect.left - Math.round(rect.left * dpr) / dpr;
-    const fracY = rect.top - Math.round(rect.top * dpr) / dpr;
-    if (Math.abs(fracX) > 0.001 || Math.abs(fracY) > 0.001) {
-        wrapEl.style.transform = `translate(${-fracX}px, ${-fracY}px)`;
-    }
+    snapElementToPixel(wrapEl);
 }
 
 function _mvBindGlobalDprListener() {

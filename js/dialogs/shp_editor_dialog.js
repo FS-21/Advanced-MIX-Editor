@@ -1602,19 +1602,35 @@ export async function openShpEditorDialog({
                     const th = thumbs[j];
                     const cEl = frameListEl.querySelector(`[data-sed-thumb="${th.frameIndex}"]`);
                     if (!cEl || th.width <= 0 || th.height <= 0) continue;
-                    cEl.width = th.width;
-                    cEl.height = th.height;
+                    cEl.width = maxThumbPhys;
+                    cEl.height = maxThumbPhys;
+                    cEl.style.width = `${maxThumbPhys / dpr}px`;
+                    cEl.style.height = `${maxThumbPhys / dpr}px`;
                     const c2d = cEl.getContext('2d');
                     if (c2d && th.rgba.length === th.width * th.height * 4) {
-                        const imgData = c2d.createImageData(th.width, th.height);
-                        imgData.data.set(th.rgba);
-                        c2d.putImageData(imgData, 0, 0);
+                        c2d.clearRect(0, 0, maxThumbPhys, maxThumbPhys);
+                        const imgData = new ImageData(new Uint8ClampedArray(th.rgba), th.width, th.height);
+                        if (th.width <= maxThumbPhys && th.height <= maxThumbPhys) {
+                            const dx = Math.floor((maxThumbPhys - th.width) / 2);
+                            const dy = Math.floor((maxThumbPhys - th.height) / 2);
+                            c2d.putImageData(imgData, dx, dy);
+                        } else {
+                            const fitS = Math.min(1, maxThumbPhys / th.width, maxThumbPhys / th.height);
+                            const drawW = Math.max(1, Math.round(th.width * fitS));
+                            const drawH = Math.max(1, Math.round(th.height * fitS));
+                            const dx = Math.floor((maxThumbPhys - drawW) / 2);
+                            const dy = Math.floor((maxThumbPhys - drawH) / 2);
+                            const off = document.createElement('canvas');
+                            off.width = th.width;
+                            off.height = th.height;
+                            const og = off.getContext('2d');
+                            if (og) {
+                                og.putImageData(imgData, 0, 0);
+                                c2d.imageSmoothingEnabled = false;
+                                c2d.drawImage(off, 0, 0, th.width, th.height, dx, dy, drawW, drawH);
+                            }
+                        }
                     }
-                    const fitS = Math.min(1, maxThumbPhys / th.width, maxThumbPhys / th.height);
-                    const physW = Math.max(1, Math.round(th.width * fitS));
-                    const physH = Math.max(1, Math.round(th.height * fitS));
-                    cEl.style.width = `${physW / dpr}px`;
-                    cEl.style.height = `${physH / dpr}px`;
                     snapElementToPixel(cEl);
                 }
             } catch (err) {

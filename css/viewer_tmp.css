@@ -522,8 +522,8 @@
 .tmpv-canvas {
     display: block;
     margin: auto;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
     flex-shrink: 0;
 }
 
@@ -887,8 +887,8 @@
 .tmpv-thumb-canvas {
     display: block;
     flex-shrink: 0;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .tmpv-thumb-empty {
@@ -1446,8 +1446,8 @@
     left: 0;
     z-index: 4;
     pointer-events: none;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .tmpv-drag-overlay[hidden] {
@@ -1518,8 +1518,8 @@
     left: 0;
     z-index: 3;
     pointer-events: none;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .tmpv-pgrid-overlay[hidden] {
@@ -1804,8 +1804,8 @@
     width: 34px;
     height: 18px;
     object-fit: contain;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
     flex-shrink: 0;
 }
 
@@ -1864,8 +1864,8 @@
     width: 56px;
     height: 28px;
     object-fit: contain;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .tmpv-ramp-opt-num {
@@ -1949,8 +1949,8 @@
     width: 48px;
     height: 28px;
     object-fit: contain;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .tmpv-zpre-btn:hover:not(:disabled) {
@@ -2085,8 +2085,8 @@
     height: 100%;
     z-index: 2;
     pointer-events: none;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .tmpv-zpreview-overlay[hidden] {
@@ -2100,8 +2100,8 @@
     height: 100%;
     z-index: 3;
     pointer-events: none;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .tmpv-ztest-overlay[hidden] {
@@ -2253,8 +2253,8 @@
 
 .tmpv-zgen-preview-canvas {
     display: block;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .tmpv-zgen-preview-meta {

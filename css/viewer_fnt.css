@@ -441,8 +441,8 @@ body.ame-pip-host .fnt-atlas-canvas-wrap.is-virtual {
 .fnt-atlas-canvas-wrap canvas,
 .fnt-atlas-canvas {
     display: block;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
     cursor: pointer;
 }
 
@@ -579,8 +579,8 @@ body.ame-pip-host .fnt-atlas-canvas-wrap.is-virtual {
 
 .fnt-glyph-stage canvas {
     display: block;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .fnt-metrics-grid {
@@ -753,8 +753,8 @@ body.ame-pip-host .fnt-atlas-canvas-wrap.is-virtual {
 
 .fnt-preview-stage canvas {
     display: block;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 /* ==========================================================================
@@ -969,8 +969,8 @@ body.ame-pip-host .fnt-diff-list {
     background: #0a0d14;
     border: 1px solid rgba(74, 85, 104, 0.55);
     border-radius: 3px;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .fnt-diff-row-info {
@@ -1062,8 +1062,8 @@ body.ame-pip-host .fnt-diff-list {
 
 .fnt-diff-canvas-stage canvas {
     display: block;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 .fnt-diff-legend {
@@ -1163,8 +1163,8 @@ body.ame-pip-host .fnt-diff-list {
     border-radius: 4px;
     padding: 4px;
     max-width: 100%;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }
 
 /* Responsive Wide Docked & PiP Studio Breakpoints */
@@ -1672,6 +1672,6 @@ body.ame-pip-host .fnt-diff-list {
 .fnt-ttf-preview-strip canvas,
 .fnt-ttf-preview-zoom canvas {
     display: block;
-    image-rendering: pixelated;
     image-rendering: crisp-edges;
+    image-rendering: pixelated;
 }

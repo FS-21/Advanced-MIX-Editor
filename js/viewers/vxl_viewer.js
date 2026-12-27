@@ -43,7 +43,9 @@ import {
     refreshTooltips,
     hideAllPopups,
     showContextMenu,
-    toggleInspectorDrawer
+    toggleInspectorDrawer,
+    getDevicePixelRatio,
+    watchDevicePixelRatio
 } from '../core/ui.js';
 import {
     _dlgIsBuiltinPaletteTarget,
@@ -3693,6 +3695,9 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
         ? new ResizeObserver(() => { if (!isStale()) renderer.resize(); })
         : null;
     if (ro && stageEl) ro.observe(stageEl);
+    const unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (dprChanged && !isStale()) renderer.resize();
+    });
 
     rec.ctx = ctxObj;
     rec.cleanup = () => {
@@ -3702,6 +3707,7 @@ async function _vxlvMountVxlInspectorAsync(pane, entry, mountEl, target, opts, r
         if (animRafId !== null) { cancelAnimationFrame(animRafId); animRafId = null; }
         unbindStage();
         if (ro) { try { ro.disconnect(); } catch (_) {} }
+        if (typeof unsubDpr === 'function') { try { unsubDpr(); } catch (_) {} }
         if (_vxlvPopoverOwnerCtx === ctxObj) {
             _vxlvClosePalettePopover(false);
         }
@@ -6736,6 +6742,12 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         })
         : null;
     if (ro && stageEl) ro.observe(stageEl);
+    const unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (dprChanged && !isStale()) {
+            renderer.resize();
+            drawViewportGizmo();
+        }
+    });
 
     rec.ctx = { kind: 'hva', dirty: false, togglePlayback, stepFrame, save: performSave };
     rec.cleanup = () => {
@@ -6747,6 +6759,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         interpPopEl = null;
         unbindStage();
         if (ro) { try { ro.disconnect(); } catch (_) {} }
+        if (typeof unsubDpr === 'function') { try { unsubDpr(); } catch (_) {} }
         renderer.dispose();
         closePairedSessionOnce();
         rec.ctx = null;
@@ -8297,8 +8310,16 @@ async function _vxlvMountVplInspectorAsync(pane, entry, mountEl, initialTarget, 
         if (!curveCanvas) return;
         const ctx = curveCanvas.getContext('2d');
         if (!ctx) return;
-        const w = curveCanvas.width;
-        const h = curveCanvas.height;
+        const dpr = getDevicePixelRatio();
+        const w = Math.max(80, Math.round(curveCanvas.clientWidth || 320));
+        const h = Math.max(40, Math.round(curveCanvas.clientHeight || 112));
+        const physW = Math.max(1, Math.round(w * dpr));
+        const physH = Math.max(1, Math.round(h * dpr));
+        if (curveCanvas.width !== physW || curveCanvas.height !== physH) {
+            curveCanvas.width = physW;
+            curveCanvas.height = physH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const padX = 8;
         const padY = 8;
         const innerW = Math.max(1, w - padX * 2);
@@ -8948,8 +8969,8 @@ async function _vxlvMountVplInspectorAsync(pane, entry, mountEl, initialTarget, 
         const applyCurvePointer = (e) => {
             const rect = curveCanvas.getBoundingClientRect();
             if (rect.width <= 0 || rect.height <= 0) return;
-            const padX = (8 / curveCanvas.width) * rect.width;
-            const padY = (8 / curveCanvas.height) * rect.height;
+            const padX = 8;
+            const padY = 8;
             const innerW = Math.max(1, rect.width - padX * 2);
             const innerH = Math.max(1, rect.height - padY * 2);
             const tX = Math.max(0, Math.min(1, (e.clientX - rect.left - padX) / innerW));
@@ -9475,6 +9496,14 @@ async function _vxlvMountVplInspectorAsync(pane, entry, mountEl, initialTarget, 
 
     window.addEventListener('keydown', handleKeydown, true);
 
+    const curveRo = (curveCanvas && typeof ResizeObserver === 'function')
+        ? new ResizeObserver(() => { if (!isStale()) drawCurve(); })
+        : null;
+    if (curveRo && curveCanvas) curveRo.observe(curveCanvas);
+    const unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (dprChanged && !isStale()) drawCurve();
+    });
+
     rec.cleanup = () => {
         if (autoApplyTimer) {
             clearTimeout(autoApplyTimer);
@@ -9482,6 +9511,8 @@ async function _vxlvMountVplInspectorAsync(pane, entry, mountEl, initialTarget, 
         }
         genSeq++;
         window.removeEventListener('keydown', handleKeydown, true);
+        if (curveRo) { try { curveRo.disconnect(); } catch (_) {} }
+        if (typeof unsubDpr === 'function') { try { unsubDpr(); } catch (_) {} }
         try { embPalPicker.closePopover(false); } catch (_) {}
     };
 

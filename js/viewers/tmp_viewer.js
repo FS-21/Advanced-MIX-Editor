@@ -36,7 +36,10 @@ import {
     refreshTooltips,
     toggleInspectorDrawer,
     hideAllPopups,
-    createZoomStepper
+    createZoomStepper,
+    getDevicePixelRatio,
+    snapElementToPixel,
+    watchDevicePixelRatio
 } from '../core/ui.js';
 import {
     joinDiskPath,
@@ -142,7 +145,7 @@ const _TMPV_Z_PRESETS = Object.freeze([
 ]);
 const _TMPV_MAX_PAL_CACHE = 24;
 const _TMPV_THUMB_MAX_W = 60;
-const _TMPV_THUMB_MAX_H = 44;
+const _TMPV_THUMB_MAX_H = 32;
 const _TMPV_CONTEXT_ORIGINS = new Set([
     'currentMix', 'parentMix', 'currentDir', 'siblingMix', 'partner', 'external'
 ]);
@@ -1357,6 +1360,12 @@ function _tmpvIsReadOnly(ctx) {
 
 function _tmpvDisposeSurface(surface) {
     if (!surface) return;
+    if (typeof surface.unsubDpr === 'function') {
+        try {
+            surface.unsubDpr();
+        } catch (_) {}
+        surface.unsubDpr = null;
+    }
     if (surface.resizeObserver) {
         try {
             surface.resizeObserver.disconnect();
@@ -1853,11 +1862,24 @@ function _tmpvPaintThumbCanvas(canvas, rec) {
         const img = new ImageData(new Uint8ClampedArray(rec.rgba), rec.w, rec.h);
         g.putImageData(img, 0, 0);
     }
-    const scale = Math.min(1, _TMPV_THUMB_MAX_W / rec.w, _TMPV_THUMB_MAX_H / rec.h);
-    const dw = Math.max(1, Math.round(rec.w * scale));
-    const dh = Math.max(1, Math.round(rec.h * scale));
-    canvas.style.width = `${dw}px`;
-    canvas.style.height = `${dh}px`;
+    const dpr = getDevicePixelRatio();
+    const maxPhysW = Math.max(1, Math.round(_TMPV_THUMB_MAX_W * dpr));
+    const maxPhysH = Math.max(1, Math.round(_TMPV_THUMB_MAX_H * dpr));
+    const scale = Math.min(1, maxPhysW / rec.w, maxPhysH / rec.h);
+    const physW = Math.max(1, Math.round(rec.w * scale));
+    const physH = Math.max(1, Math.round(rec.h * scale));
+    canvas.style.width = `${physW / dpr}px`;
+    canvas.style.height = `${physH / dpr}px`;
+    snapElementToPixel(canvas);
+}
+
+function _tmpvSnapSurfaceThumbs(surface) {
+    const listEl = surface && surface.dom && surface.dom.tileList;
+    if (!listEl) return;
+    const canvases = listEl.querySelectorAll('canvas[data-thumb-key]');
+    for (let i = 0; i < canvases.length; i++) {
+        if (!canvases[i].hidden) snapElementToPixel(canvases[i]);
+    }
 }
 
 function _tmpvPaintAllThumbCanvases(ctx) {
@@ -1872,27 +1894,40 @@ function _tmpvPaintAllThumbCanvases(ctx) {
             const rec = key && ctx.thumbMap ? ctx.thumbMap.get(key) : null;
             _tmpvPaintThumbCanvas(c, rec);
         }
+        const surfRef = surfaces[s];
+        requestAnimationFrame(() => {
+            if (!ctx.disposed) _tmpvSnapSurfaceThumbs(surfRef);
+        });
     }
 }
 
 function _tmpvComputeDisplaySize(surface, srcW, srcH, zoom) {
-    if (srcW <= 0 || srcH <= 0) return { dw: 0, dh: 0, scale: 1 };
+    if (srcW <= 0 || srcH <= 0) return { dw: 0, dh: 0, physW: 0, physH: 0, scale: 1 };
+    const dpr = getDevicePixelRatio();
     if (zoom === 'fit') {
         const stage = surface && surface.dom && surface.dom.stage;
-        const availW = stage ? Math.max(48, stage.clientWidth - 24) : 280;
-        const availH = stage ? Math.max(48, stage.clientHeight - 24) : 240;
-        const ratio = Math.min(availW / srcW, availH / srcH);
+        const availPhysW = stage ? Math.max(48, Math.floor((stage.clientWidth - 24) * dpr)) : Math.round(280 * dpr);
+        const availPhysH = stage ? Math.max(48, Math.floor((stage.clientHeight - 24) * dpr)) : Math.round(240 * dpr);
+        const ratio = Math.min(availPhysW / srcW, availPhysH / srcH);
         const scale = ratio >= 1 ? Math.min(8, Math.max(1, Math.floor(ratio))) : Math.max(0.1, ratio);
+        const physW = Math.max(1, Math.round(srcW * scale));
+        const physH = Math.max(1, Math.round(srcH * scale));
         return {
-            dw: Math.max(1, Math.round(srcW * scale)),
-            dh: Math.max(1, Math.round(srcH * scale)),
+            dw: physW / dpr,
+            dh: physH / dpr,
+            physW,
+            physH,
             scale
         };
     }
     const factor = Number(zoom) || 1;
+    const physW = Math.max(1, Math.round(srcW * factor));
+    const physH = Math.max(1, Math.round(srcH * factor));
     return {
-        dw: Math.max(1, Math.round(srcW * factor)),
-        dh: Math.max(1, Math.round(srcH * factor)),
+        dw: physW / dpr,
+        dh: physH / dpr,
+        physW,
+        physH,
         scale: factor
     };
 }
@@ -1904,19 +1939,47 @@ function _tmpvSyncPixelGridOverlay(surface, ctx) {
     const canvas = surface.dom.canvas;
     if (!pgridEl || !stage || !canvas) return;
     const scale = Number(surface.lastScale) || 0;
-    const showPGrid = Boolean(ctx && ctx.pixelGrid && scale >= 2 && !canvas.hidden && stage.clientWidth > 0 && stage.clientHeight > 0);
+    const vw = stage.clientWidth;
+    const vh = stage.clientHeight;
+    const showPGrid = Boolean(ctx && ctx.pixelGrid && scale >= 2 && !canvas.hidden && vw > 0 && vh > 0);
     pgridEl.hidden = !showPGrid;
     if (!showPGrid) return;
-    const stRect = stage.getBoundingClientRect();
-    const cvRect = canvas.getBoundingClientRect();
-    const ox = (((cvRect.left - stRect.left) % scale) + scale) % scale;
-    const oy = (((cvRect.top - stRect.top) % scale) + scale) % scale;
+
+    const dpr = getDevicePixelRatio();
+    const physVw = Math.max(1, Math.round(vw * dpr));
+    const physVh = Math.max(1, Math.round(vh * dpr));
+    if (pgridEl.width !== physVw || pgridEl.height !== physVh) {
+        pgridEl.width = physVw;
+        pgridEl.height = physVh;
+    }
     pgridEl.style.left = `${stage.offsetLeft}px`;
     pgridEl.style.top = `${stage.offsetTop}px`;
-    pgridEl.style.width = `${stage.clientWidth}px`;
-    pgridEl.style.height = `${stage.clientHeight}px`;
-    pgridEl.style.backgroundSize = `${scale}px ${scale}px`;
-    pgridEl.style.backgroundPosition = `${ox}px ${oy}px`;
+    pgridEl.style.width = `${physVw / dpr}px`;
+    pgridEl.style.height = `${physVh / dpr}px`;
+    snapElementToPixel(pgridEl);
+
+    const g = pgridEl.getContext('2d');
+    if (!g) return;
+    g.clearRect(0, 0, physVw, physVh);
+
+    const pgRect = pgridEl.getBoundingClientRect();
+    const cvRect = canvas.getBoundingClientRect();
+    const baseX = (cvRect.left - pgRect.left) * dpr;
+    const baseY = (cvRect.top - pgRect.top) * dpr;
+    const startGx = Math.floor(-baseX / scale);
+    const endGx = Math.ceil((physVw - baseX) / scale);
+    const startGy = Math.floor(-baseY / scale);
+    const endGy = Math.ceil((physVh - baseY) / scale);
+
+    g.fillStyle = 'rgba(255, 255, 255, 0.18)';
+    for (let gx = startGx; gx <= endGx; gx++) {
+        const x = Math.round(baseX + gx * scale);
+        if (x >= 0 && x < physVw) g.fillRect(x, 0, 1, physVh);
+    }
+    for (let gy = startGy; gy <= endGy; gy++) {
+        const y = Math.round(baseY + gy * scale);
+        if (y >= 0 && y < physVh) g.fillRect(0, y, physVw, 1);
+    }
 }
 
 function _tmpvSyncIsoGridOverlay(surface, ctx) {
@@ -1933,23 +1996,27 @@ function _tmpvSyncIsoGridOverlay(surface, ctx) {
     igridEl.hidden = !show;
     if (!show) return;
 
-    if (igridEl.width !== vw || igridEl.height !== vh) {
-        igridEl.width = vw;
-        igridEl.height = vh;
+    const dpr = getDevicePixelRatio();
+    const physVw = Math.max(1, Math.round(vw * dpr));
+    const physVh = Math.max(1, Math.round(vh * dpr));
+    if (igridEl.width !== physVw || igridEl.height !== physVh) {
+        igridEl.width = physVw;
+        igridEl.height = physVh;
     }
     igridEl.style.left = `${stage.offsetLeft}px`;
     igridEl.style.top = `${stage.offsetTop}px`;
-    igridEl.style.width = `${vw}px`;
-    igridEl.style.height = `${vh}px`;
+    igridEl.style.width = `${physVw / dpr}px`;
+    igridEl.style.height = `${physVh / dpr}px`;
+    snapElementToPixel(igridEl);
 
     const g = igridEl.getContext('2d');
     if (!g) return;
-    g.clearRect(0, 0, vw, vh);
+    g.clearRect(0, 0, physVw, physVh);
 
-    const stRect = stage.getBoundingClientRect();
+    const igRect = igridEl.getBoundingClientRect();
     const cvRect = canvas.getBoundingClientRect();
-    const baseOffX = cvRect.left - stRect.left;
-    const baseOffY = cvRect.top - stRect.top;
+    const baseOffX = (cvRect.left - igRect.left) * dpr;
+    const baseOffY = (cvRect.top - igRect.top) * dpr;
 
     const info = ctx.info;
     const bw = Math.max(4, Number(info.blockWidth) || 60);
@@ -2021,23 +2088,21 @@ function _tmpvSyncIsoGridOverlay(surface, ctx) {
         _TMPV_ISOGRID_TILE_CACHE.set(tileKey, tileCv);
     }
 
-    const tileW = bw * scale;
-    const tileH = bh * scale;
     const startCol = Math.floor((-baseOffX / scale - refX) / bw) - 1;
-    const endCol = Math.ceil(((vw - baseOffX) / scale - refX) / bw) + 1;
+    const endCol = Math.ceil(((physVw - baseOffX) / scale - refX) / bw) + 1;
     const startRow = Math.floor((-baseOffY / scale - refY) / bh) - 1;
-    const endRow = Math.ceil(((vh - baseOffY) / scale - refY) / bh) + 1;
+    const endRow = Math.ceil(((physVh - baseOffY) / scale - refY) / bh) + 1;
     g.imageSmoothingEnabled = false;
     for (let row = startRow; row <= endRow; row++) {
         const sy = Math.round(baseOffY + (refY + row * bh) * scale);
         const syNext = Math.round(baseOffY + (refY + (row + 1) * bh) * scale);
         const dh = syNext - sy;
-        if (sy + dh <= 0 || sy >= vh || dh <= 0) continue;
+        if (sy + dh <= 0 || sy >= physVh || dh <= 0) continue;
         for (let col = startCol; col <= endCol; col++) {
             const sx = Math.round(baseOffX + (refX + col * bw) * scale);
             const sxNext = Math.round(baseOffX + (refX + (col + 1) * bw) * scale);
             const dw = sxNext - sx;
-            if (sx + dw <= 0 || sx >= vw || dw <= 0) continue;
+            if (sx + dw <= 0 || sx >= physVw || dw <= 0) continue;
             g.drawImage(tileCv, 0, 0, bw, bh, sx, sy, dw, dh);
         }
     }
@@ -2046,13 +2111,14 @@ function _tmpvSyncIsoGridOverlay(surface, ctx) {
     const compositeHasBakedGrid = ctx.viewMode !== 'depth_audit'
         && !(ctx.viewMode === 'real_zdata' && ctx.zTest && ctx.zTest.bg === 'zbuffer');
     if (compositeHasBakedGrid) {
-        g.clearRect(Math.round(baseOffX), Math.round(baseOffY), Math.round(cvRect.width), Math.round(cvRect.height));
+        g.clearRect(Math.round(baseOffX), Math.round(baseOffY), Math.round(cvRect.width * dpr), Math.round(cvRect.height * dpr));
     }
 }
 
 function _tmpvBlitCompositeToSurface(surface, ctx, opts = null) {
     if (!surface || !surface.dom || !surface.dom.canvas) return;
     const canvas = surface.dom.canvas;
+    const canvasStack = surface.dom.canvasStack;
     const stage = surface.dom.stage;
     const emptyEl = surface.dom.emptyEl;
     const srcW = ctx.compositeWidth || 0;
@@ -2100,6 +2166,10 @@ function _tmpvBlitCompositeToSurface(surface, ctx, opts = null) {
     }
     canvas.style.width = `${dw}px`;
     canvas.style.height = `${dh}px`;
+    if (canvasStack) {
+        canvasStack.style.width = `${dw}px`;
+        canvasStack.style.height = `${dh}px`;
+    }
 
     if (stage) {
         const zoomedOverflow = ctx.zoom !== 'fit' && (dw > stage.clientWidth - 16 || dh > stage.clientHeight - 16);
@@ -2116,10 +2186,17 @@ function _tmpvBlitCompositeToSurface(surface, ctx, opts = null) {
         }
     }
 
+    snapElementToPixel(canvasStack || canvas);
     _tmpvSyncPixelGridOverlay(surface, ctx);
     _tmpvSyncIsoGridOverlay(surface, ctx);
     _tmpvRenderZPreviewOverlay(surface, ctx);
     _tmpvRenderZTestOverlay(surface, ctx);
+    requestAnimationFrame(() => {
+        if (ctx.disposed || !surface.dom || !surface.dom.canvas || surface.dom.canvas.hidden) return;
+        snapElementToPixel(surface.dom.canvasStack || surface.dom.canvas);
+        if (ctx.pixelGrid) _tmpvSyncPixelGridOverlay(surface, ctx);
+        if (ctx.gridStyle && ctx.gridStyle !== 'none') _tmpvSyncIsoGridOverlay(surface, ctx);
+    });
 }
 
 function _tmpvGetZTestSprite(kind, bw = 60, bh = 30) {
@@ -5042,12 +5119,14 @@ function _tmpvRenderProceduralInlinePreview(canvasEl, ctx, preset, minVal, maxVa
         canvasEl.width = pw;
         canvasEl.height = ph;
     }
-    const maxDispW = 192;
-    const maxDispH = 88;
-    const ratio = Math.min(maxDispW / pw, maxDispH / ph);
+    const dpr = getDevicePixelRatio();
+    const maxPhysW = Math.round(192 * dpr);
+    const maxPhysH = Math.round(88 * dpr);
+    const ratio = Math.min(maxPhysW / pw, maxPhysH / ph);
     const scale = ratio >= 1 ? Math.max(1, Math.min(4, Math.floor(ratio))) : ratio;
-    canvasEl.style.width = `${Math.max(24, Math.round(pw * scale))}px`;
-    canvasEl.style.height = `${Math.max(16, Math.round(ph * scale))}px`;
+    canvasEl.style.width = `${Math.max(24, Math.round(pw * scale)) / dpr}px`;
+    canvasEl.style.height = `${Math.max(16, Math.round(ph * scale)) / dpr}px`;
+    requestAnimationFrame(() => snapElementToPixel(canvasEl));
 
     const g = canvasEl.getContext('2d');
     if (!g) return { minOut: 0, maxOut: 0, isVoid };
@@ -5366,10 +5445,12 @@ function _tmpvRenderExtraInlinePreview(canvasEl, ctx, modeId, minVal, maxVal) {
         canvasEl.width = pw;
         canvasEl.height = ph;
     }
-    const dispRatio = Math.min(180 / pw, 74 / ph);
+    const dpr = getDevicePixelRatio();
+    const dispRatio = Math.min((180 * dpr) / pw, (74 * dpr) / ph);
     const dispScale = dispRatio >= 1 ? Math.max(1, Math.min(3, Math.floor(dispRatio))) : dispRatio;
-    canvasEl.style.width = `${Math.max(24, Math.round(pw * dispScale))}px`;
-    canvasEl.style.height = `${Math.max(16, Math.round(ph * dispScale))}px`;
+    canvasEl.style.width = `${Math.max(24, Math.round(pw * dispScale)) / dpr}px`;
+    canvasEl.style.height = `${Math.max(16, Math.round(ph * dispScale)) / dpr}px`;
+    requestAnimationFrame(() => snapElementToPixel(canvasEl));
 
     const g = canvasEl.getContext('2d');
     if (!g) return { minOut: 0, maxOut: 0 };
@@ -6360,7 +6441,7 @@ function _tmpvBuildSurfaceHtml(ctx) {
                 <div class="tmpv-stage-empty" data-tmpv-empty hidden>${escapeHtml(t('tmpv_empty_canvas'))}</div>
             </div>
             <canvas class="tmpv-igrid-overlay" data-tmpv-igrid hidden></canvas>
-            <div class="tmpv-pgrid-overlay" data-tmpv-pgrid hidden></div>
+            <canvas class="tmpv-pgrid-overlay" data-tmpv-pgrid hidden></canvas>
             <canvas class="tmpv-drag-overlay" data-tmpv-drag-layer hidden></canvas>
             <div class="tmpv-marquee-box" data-tmpv-marquee hidden></div>
             <div class="tmpv-drag-badge" data-tmpv-drag-badge hidden></div>
@@ -7544,26 +7625,30 @@ function _tmpvRenderLiveDragFrame(surface, ctx, dragCache, dx, dy) {
     const vw = stage.clientWidth;
     const vh = stage.clientHeight;
     if (vw <= 0 || vh <= 0) return;
-    if (dragLayer.width !== vw || dragLayer.height !== vh) {
-        dragLayer.width = vw;
-        dragLayer.height = vh;
+    const dpr = getDevicePixelRatio();
+    const physVw = Math.max(1, Math.round(vw * dpr));
+    const physVh = Math.max(1, Math.round(vh * dpr));
+    if (dragLayer.width !== physVw || dragLayer.height !== physVh) {
+        dragLayer.width = physVw;
+        dragLayer.height = physVh;
     }
     dragLayer.style.left = `${stage.offsetLeft}px`;
     dragLayer.style.top = `${stage.offsetTop}px`;
-    dragLayer.style.width = `${vw}px`;
-    dragLayer.style.height = `${vh}px`;
+    dragLayer.style.width = `${physVw / dpr}px`;
+    dragLayer.style.height = `${physVh / dpr}px`;
     dragLayer.hidden = false;
+    snapElementToPixel(dragLayer);
 
     const dg = dragLayer.getContext('2d');
     if (!dg) return;
-    dg.clearRect(0, 0, vw, vh);
+    dg.clearRect(0, 0, physVw, physVh);
     dg.imageSmoothingEnabled = false;
 
-    const stRect = stage.getBoundingClientRect();
+    const dlRect = dragLayer.getBoundingClientRect();
     const cvRect = canvas.getBoundingClientRect();
-    const baseOffX = cvRect.left - stRect.left;
-    const baseOffY = cvRect.top - stRect.top;
-    const scale = canvas.width > 0 ? (cvRect.width / canvas.width) : 1;
+    const baseOffX = (cvRect.left - dlRect.left) * dpr;
+    const baseOffY = (cvRect.top - dlRect.top) * dpr;
+    const scale = canvas.width > 0 ? (cvRect.width * dpr) / canvas.width : 1;
     const borderPx = Math.max(1, Math.round(scale));
 
     for (let i = 0; i < dragCache.movingItems.length; i++) {
@@ -8116,6 +8201,7 @@ function _tmpvMountSurface(ctx, container, mode) {
         container,
         dom: d,
         resizeObserver: null,
+        unsubDpr: null,
         cancelDrag: null,
         hoveredSwatchIdx: -1,
         tileListSig: ''
@@ -8366,13 +8452,28 @@ function _tmpvMountSurface(ctx, container, mode) {
             if (ctx.zoom === 'fit') {
                 _tmpvBlitCompositeToSurface(surface, ctx);
             } else {
+                snapElementToPixel(d.canvasStack || d.canvas);
                 if (ctx.pixelGrid) _tmpvSyncPixelGridOverlay(surface, ctx);
                 if (ctx.gridStyle && ctx.gridStyle !== 'none') _tmpvSyncIsoGridOverlay(surface, ctx);
             }
+            _tmpvSnapSurfaceThumbs(surface);
         });
         ro.observe(d.stage);
         surface.resizeObserver = ro;
     }
+
+    surface.unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (ctx.disposed) return;
+        if (dprChanged) {
+            _tmpvBlitCompositeToSurface(surface, ctx, { keepCenter: true });
+            _tmpvPaintAllThumbCanvases(ctx);
+        } else {
+            snapElementToPixel(d.canvasStack || d.canvas);
+            if (ctx.pixelGrid) _tmpvSyncPixelGridOverlay(surface, ctx);
+            if (ctx.gridStyle && ctx.gridStyle !== 'none') _tmpvSyncIsoGridOverlay(surface, ctx);
+            _tmpvSnapSurfaceThumbs(surface);
+        }
+    });
 
     const bindCollapsible = (hdr, onToggle) => {
         if (!hdr) return;

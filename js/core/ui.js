@@ -1856,3 +1856,87 @@ export function hideAllPopups() {
         window.dispatchEvent(new CustomEvent('ame:popups-hidden'));
     }
 }
+
+/* ==========================================================================
+   HIGH-DPI PHYSICAL-PIXEL HELPERS & MONITOR-SWITCH DPR OBSERVER
+   ========================================================================== */
+
+const _uiDprWatchers = new Set();
+let _uiDprBound = false;
+let _uiDprLastValue = 1;
+let _uiDprMediaQuery = null;
+
+export function getDevicePixelRatio() {
+    if (typeof window === 'undefined') return 1;
+    const raw = Number(window.devicePixelRatio);
+    return (Number.isFinite(raw) && raw > 0) ? raw : 1;
+}
+
+export function snapElementToPixel(el) {
+    if (!el || typeof document === 'undefined' || !document.contains(el)) return;
+    el.style.transform = '';
+    const dpr = getDevicePixelRatio();
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return;
+    const fracX = rect.left - (Math.round(rect.left * dpr) / dpr);
+    const fracY = rect.top - (Math.round(rect.top * dpr) / dpr);
+    if (Math.abs(fracX) > 0.001 || Math.abs(fracY) > 0.001) {
+        el.style.transform = `translate(${-fracX}px, ${-fracY}px)`;
+    }
+}
+
+function _uiNotifyDprWatchers(dprChanged) {
+    const dpr = getDevicePixelRatio();
+    _uiDprWatchers.forEach((cb) => {
+        try {
+            cb({ dprChanged, dpr });
+        } catch (_) {}
+    });
+}
+
+function _uiRebindDprMediaQuery() {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    if (_uiDprMediaQuery) {
+        try {
+            _uiDprMediaQuery.removeEventListener('change', _uiHandleDprMediaChange);
+        } catch (_) {}
+        _uiDprMediaQuery = null;
+    }
+    const cur = getDevicePixelRatio();
+    _uiDprMediaQuery = window.matchMedia(`(resolution: ${cur}dppx)`);
+    try {
+        _uiDprMediaQuery.addEventListener('change', _uiHandleDprMediaChange);
+    } catch (_) {}
+}
+
+function _uiHandleDprMediaChange() {
+    const cur = getDevicePixelRatio();
+    const changed = Math.abs(cur - _uiDprLastValue) > 0.001;
+    _uiDprLastValue = cur;
+    _uiRebindDprMediaQuery();
+    _uiNotifyDprWatchers(changed || true);
+}
+
+function _uiHandleWindowResizeForDpr() {
+    const cur = getDevicePixelRatio();
+    const changed = Math.abs(cur - _uiDprLastValue) > 0.001;
+    if (changed) {
+        _uiDprLastValue = cur;
+        _uiRebindDprMediaQuery();
+    }
+    _uiNotifyDprWatchers(changed);
+}
+
+export function watchDevicePixelRatio(callback) {
+    if (typeof callback !== 'function') return () => {};
+    if (!_uiDprBound && typeof window !== 'undefined') {
+        _uiDprBound = true;
+        _uiDprLastValue = getDevicePixelRatio();
+        window.addEventListener('resize', _uiHandleWindowResizeForDpr);
+        _uiRebindDprMediaQuery();
+    }
+    _uiDprWatchers.add(callback);
+    return () => {
+        _uiDprWatchers.delete(callback);
+    };
+}

@@ -11,7 +11,7 @@ import {
 } from '../core/constants.js';
 import { api } from '../core/native_bridge.js';
 import { isMixLocation, isBagLocation, getDialogPref, saveDialogPref } from '../core/state.js';
-import { escapeHtml, refreshTooltips, showNotification } from '../core/ui.js';
+import { escapeHtml, refreshTooltips, showNotification, watchDevicePixelRatio } from '../core/ui.js';
 import { t } from '../i18n/index.js';
 import {
     _dlgValidateFileName,
@@ -522,6 +522,7 @@ export function openVxlModalViewer({
         let hoverRaf = null;
         let pendingHover = null;
         let resizeObs = null;
+        let unsubDpr = null;
 
         const snapshotState = () => {
             const out = { ...st };
@@ -757,6 +758,10 @@ export function openVxlModalViewer({
             if (resizeObs) {
                 try { resizeObs.disconnect(); } catch (_) {}
                 resizeObs = null;
+            }
+            if (typeof unsubDpr === 'function') {
+                try { unsubDpr(); } catch (_) {}
+                unsubDpr = null;
             }
             window.removeEventListener('mousemove', onWinMouseMove);
             window.removeEventListener('mouseup', onWinMouseUp);
@@ -1131,6 +1136,9 @@ export function openVxlModalViewer({
                 resizeObs = new ResizeObserver(() => resizeCanvas());
                 resizeObs.observe(stageEl);
             }
+            unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+                if (dprChanged && !disposed) resizeCanvas();
+            });
             if (typeof rendererFactory !== 'function') {
                 if (eyeTxt) eyeTxt.textContent = t('vxl_dlg_modal_no_renderer');
                 return;
@@ -4321,6 +4329,9 @@ export async function showVxlImportSectionsDialog({
             ? new ResizeObserver(() => { if (!disposed) pRenderer.resize(); })
             : null;
         if (ro && stageEl) ro.observe(stageEl);
+        const unsubImpDpr = watchDevicePixelRatio(({ dprChanged }) => {
+            if (dprChanged && !disposed) pRenderer.resize();
+        });
 
         const closeActiveSrcSession = () => {
             if (!activeSrcSessionId) return;
@@ -4335,6 +4346,7 @@ export async function showVxlImportSectionsDialog({
             closeActiveSrcSession();
             unbindOrbit();
             if (ro) { try { ro.disconnect(); } catch (_) {} }
+            if (typeof unsubImpDpr === 'function') { try { unsubImpDpr(); } catch (_) {} }
             try { pRenderer.dispose(); } catch (_) {}
             finish(val);
         };

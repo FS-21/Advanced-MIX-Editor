@@ -24,7 +24,10 @@ import {
     refreshTooltips,
     toggleInspectorDrawer,
     getDrawerMode,
-    createZoomStepper
+    createZoomStepper,
+    getDevicePixelRatio,
+    snapElementToPixel,
+    watchDevicePixelRatio
 } from '../core/ui.js';
 import { enqueueVideoConversionTask } from '../core/task_manager.js';
 import { showConvertVideoDialog } from '../dialogs/index.js';
@@ -1122,6 +1125,7 @@ function _vvMountPlayerHost(ctx) {
     let defaultZoomApplied = false;
     let zoomResizeObs = null;
     let zoomResizeRaf = 0;
+    let unsubDpr = null;
     let volSaveTimer = null;
 
     const applyVideoZoom = () => {
@@ -1130,17 +1134,19 @@ function _vvMountPlayerHost(ctx) {
         if (document.fullscreenElement === stageWrap) {
             el.style.width = '';
             el.style.height = '';
+            el.style.transform = '';
             return;
         }
         const pair = engine.getAspectPair();
         const natW = Math.max(1, pair.w);
         const natH = Math.max(1, pair.h);
-        const availW = Math.max(64, viewportEl.clientWidth - 12);
-        const availH = Math.max(64, viewportEl.clientHeight - 12);
+        const dpr = getDevicePixelRatio();
+        const availPhysW = Math.max(64, Math.floor((viewportEl.clientWidth - 12) * dpr));
+        const availPhysH = Math.max(64, Math.floor((viewportEl.clientHeight - 12) * dpr));
 
         let scale = zoomPct / 100;
         if (isFitMode) {
-            scale = Math.min(availW / natW, availH / natH);
+            scale = Math.min(availPhysW / natW, availPhysH / natH);
             if (!Number.isFinite(scale) || scale <= 0) scale = 1;
             const fitPct = Math.max(25, Math.min(800, Math.round(scale * 100)));
             zoomPct = fitPct;
@@ -1151,10 +1157,14 @@ function _vvMountPlayerHost(ctx) {
             zoomCtrl.setZoom(zoomPct, false);
         }
 
-        const dispW = Math.max(1, Math.round(natW * scale));
-        const dispH = Math.max(1, Math.round(natH * scale));
-        el.style.width = `${dispW}px`;
-        el.style.height = `${dispH}px`;
+        const physW = Math.max(1, Math.round(natW * scale));
+        const physH = Math.max(1, Math.round(natH * scale));
+        el.style.width = `${physW / dpr}px`;
+        el.style.height = `${physH / dpr}px`;
+        snapElementToPixel(el);
+        requestAnimationFrame(() => {
+            if (!ctx.disposed && document.fullscreenElement !== stageWrap) snapElementToPixel(el);
+        });
     };
 
     const zoomCtrl = createZoomStepper({
@@ -1185,9 +1195,10 @@ function _vvMountPlayerHost(ctx) {
         if (viewportEl.clientWidth < 32 || viewportEl.clientHeight < 32) return;
         defaultZoomApplied = true;
         const pair = engine.getAspectPair();
-        const availW = Math.max(64, viewportEl.clientWidth - 12);
-        const availH = Math.max(64, viewportEl.clientHeight - 12);
-        if (pair.w > availW || pair.h > availH) {
+        const dpr = getDevicePixelRatio();
+        const availPhysW = Math.max(64, Math.floor((viewportEl.clientWidth - 12) * dpr));
+        const availPhysH = Math.max(64, Math.floor((viewportEl.clientHeight - 12) * dpr));
+        if (pair.w > availPhysW || pair.h > availPhysH) {
             isFitMode = true;
         } else {
             isFitMode = false;
@@ -1211,11 +1222,22 @@ function _vvMountPlayerHost(ctx) {
                     initDefaultZoom();
                 } else if (isFitMode) {
                     applyVideoZoom();
+                } else if (engine.mediaEl && document.fullscreenElement !== stageWrap) {
+                    snapElementToPixel(engine.mediaEl);
                 }
             });
         });
         zoomResizeObs.observe(viewportEl);
     }
+
+    unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (ctx.disposed) return;
+        if (dprChanged) {
+            applyVideoZoom();
+        } else if (engine.mediaEl && document.fullscreenElement !== stageWrap) {
+            snapElementToPixel(engine.mediaEl);
+        }
+    });
 
     if (viewportEl) {
         viewportEl.addEventListener('wheel', (e) => {
@@ -1585,6 +1607,10 @@ function _vvMountPlayerHost(ctx) {
         if (zoomResizeObs) {
             try { zoomResizeObs.disconnect(); } catch (_) {}
             zoomResizeObs = null;
+        }
+        if (typeof unsubDpr === 'function') {
+            try { unsubDpr(); } catch (_) {}
+            unsubDpr = null;
         }
         if (zoomResizeRaf) {
             cancelAnimationFrame(zoomResizeRaf);

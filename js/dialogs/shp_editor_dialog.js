@@ -30,7 +30,10 @@ import {
 import {
     escapeHtml,
     showNotification,
-    refreshTooltips
+    refreshTooltips,
+    getDevicePixelRatio,
+    snapElementToPixel,
+    watchDevicePixelRatio
 } from '../core/ui.js';
 import {
     _dlgValidateFileName,
@@ -692,7 +695,7 @@ export async function openShpEditorDialog({
                     <div class="shp-editor-stage bg-${escapeHtml(bgMode)}" data-sed-stage>
                         <div class="shp-editor-canvas-wrap" data-sed-canvas-wrap>
                             <canvas class="shp-editor-canvas" data-sed-canvas></canvas>
-                            <div class="shp-editor-grid-overlay" data-sed-grid-ov hidden></div>
+                            <canvas class="shp-editor-grid-overlay" data-sed-grid-ov hidden></canvas>
                             <div class="shp-editor-crosshair" data-sed-cross-ov hidden></div>
                             <div class="shp-editor-bbox" data-sed-bbox-ov hidden></div>
                         </div>
@@ -1087,22 +1090,47 @@ export async function openShpEditorDialog({
         if (!canvasEl || !stageEl) return;
         const w = Math.max(1, Number(info.width) || canvasEl.width || 1);
         const h = Math.max(1, Number(info.height) || canvasEl.height || 1);
+        const dpr = getDevicePixelRatio();
         let scale = 1;
         if (zoom === 'fit') {
-            const availW = Math.max(80, (stageEl.clientWidth || 420) - 44);
-            const availH = Math.max(80, (stageEl.clientHeight || 360) - 44);
-            const f = Math.min(availW / w, availH / h);
+            const availPhysW = Math.max(80, Math.floor(((stageEl.clientWidth || 420) - 44) * dpr));
+            const availPhysH = Math.max(80, Math.floor(((stageEl.clientHeight || 360) - 44) * dpr));
+            const f = Math.min(availPhysW / w, availPhysH / h);
             scale = f >= 1 ? Math.max(1, Math.min(8, Math.floor(f))) : Math.max(0.1, f);
         } else {
             scale = Math.max(1, Math.min(8, Number(zoom) || 1));
         }
-        canvasEl.style.width = `${Math.max(1, Math.round(w * scale))}px`;
-        canvasEl.style.height = `${Math.max(1, Math.round(h * scale))}px`;
+        const physW = Math.max(1, Math.round(w * scale));
+        const physH = Math.max(1, Math.round(h * scale));
+        const cssW = physW / dpr;
+        const cssH = physH / dpr;
+        canvasEl.style.width = `${cssW}px`;
+        canvasEl.style.height = `${cssH}px`;
+        if (canvasWrapEl) {
+            canvasWrapEl.style.width = `${cssW}px`;
+            canvasWrapEl.style.height = `${cssH}px`;
+        }
         if (gridOvEl) {
             const canShow = showGrid && scale >= 2;
             gridOvEl.hidden = !canShow;
             if (canShow) {
-                gridOvEl.style.backgroundSize = `${scale}px ${scale}px`;
+                if (gridOvEl.width !== physW || gridOvEl.height !== physH) {
+                    gridOvEl.width = physW;
+                    gridOvEl.height = physH;
+                }
+                gridOvEl.style.width = `${cssW}px`;
+                gridOvEl.style.height = `${cssH}px`;
+                const gg = gridOvEl.getContext('2d');
+                if (gg) {
+                    gg.clearRect(0, 0, physW, physH);
+                    gg.fillStyle = 'rgba(255, 255, 255, 0.14)';
+                    for (let gx = 1; gx < w; gx++) {
+                        gg.fillRect(Math.round(gx * scale), 0, 1, physH);
+                    }
+                    for (let gy = 1; gy < h; gy++) {
+                        gg.fillRect(0, Math.round(gy * scale), physW, 1);
+                    }
+                }
             }
         }
         if (crossOvEl) crossOvEl.hidden = !showCrosshair;
@@ -1118,6 +1146,10 @@ export async function openShpEditorDialog({
                 bboxOvEl.style.height = `${(fm.ch / h) * 100}%`;
             }
         }
+        snapElementToPixel(canvasWrapEl || canvasEl);
+        requestAnimationFrame(() => {
+            if (!closed) snapElementToPixel(canvasWrapEl || canvasEl);
+        });
     };
 
     let isScrubbingSlider = false;
@@ -1548,6 +1580,8 @@ export async function openShpEditorDialog({
         frameListEl.onpointerup = onPointerUp;
         frameListEl.onpointercancel = onPointerUp;
 
+        const dpr = getDevicePixelRatio();
+        const maxThumbPhys = Math.min(128, Math.max(16, Math.round(48 * dpr)));
         for (let start = 0; start < total; start += _SED_THUMB_BATCH_SIZE) {
             if (closed || myGen !== thumbGen) return;
             const count = Math.min(_SED_THUMB_BATCH_SIZE, total - start);
@@ -1556,7 +1590,7 @@ export async function openShpEditorDialog({
                     sessionId: editSessionId,
                     startIndex: start,
                     count,
-                    thumbSize: 48,
+                    thumbSize: maxThumbPhys,
                     paletteColorsRgb8: curPalColors,
                     transparentZero,
                     remapRgb: _sedGetRemapRgb(remapId),
@@ -1576,6 +1610,12 @@ export async function openShpEditorDialog({
                         imgData.data.set(th.rgba);
                         c2d.putImageData(imgData, 0, 0);
                     }
+                    const fitS = Math.min(1, maxThumbPhys / th.width, maxThumbPhys / th.height);
+                    const physW = Math.max(1, Math.round(th.width * fitS));
+                    const physH = Math.max(1, Math.round(th.height * fitS));
+                    cEl.style.width = `${physW / dpr}px`;
+                    cEl.style.height = `${physH / dpr}px`;
+                    snapElementToPixel(cEl);
                 }
             } catch (err) {
                 console.warn('[shp_editor_dialog] renderShpThumbnails warning:', err);
@@ -1799,12 +1839,31 @@ export async function openShpEditorDialog({
         }
     };
 
+    const snapEditorThumbs = () => {
+        if (!frameListEl) return;
+        frameListEl.querySelectorAll('canvas[data-sed-thumb]').forEach(snapElementToPixel);
+    };
+
     const resizeObserver = typeof ResizeObserver === 'function'
         ? new ResizeObserver(() => {
-            if (!closed && zoom === 'fit') applyCanvasScale();
+            if (closed) return;
+            if (zoom === 'fit') applyCanvasScale();
+            else snapElementToPixel(canvasWrapEl || canvasEl);
+            snapEditorThumbs();
         })
         : null;
     if (resizeObserver && stageEl) resizeObserver.observe(stageEl);
+
+    const unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (closed) return;
+        if (dprChanged) {
+            applyCanvasScale();
+            renderFrameList();
+        } else {
+            snapElementToPixel(canvasWrapEl || canvasEl);
+            snapEditorThumbs();
+        }
+    });
 
     return new Promise((resolve) => {
         const forceClose = () => {
@@ -1815,6 +1874,9 @@ export async function openShpEditorDialog({
             thumbGen += 1;
             if (resizeObserver) {
                 try { resizeObserver.disconnect(); } catch (_) {}
+            }
+            if (typeof unsubDpr === 'function') {
+                try { unsubDpr(); } catch (_) {}
             }
             if (ownsSession && editSessionId) {
                 api.closeShpSession({ sessionId: editSessionId }).catch(() => {});

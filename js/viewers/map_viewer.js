@@ -31,7 +31,10 @@ import {
     refreshTooltips,
     toggleInspectorDrawer,
     setDrawerMode,
-    createZoomStepper
+    createZoomStepper,
+    getDevicePixelRatio,
+    snapElementToPixel,
+    watchDevicePixelRatio
 } from '../core/ui.js';
 import {
     enqueueMapExportTask,
@@ -499,6 +502,12 @@ function _mapvSetIniDirty(ctx, nextDirty) {
 
 function _mapvDisposeSurface(surface) {
     if (!surface) return;
+    if (typeof surface.unsubDpr === 'function') {
+        try {
+            surface.unsubDpr();
+        } catch (_) {}
+        surface.unsubDpr = null;
+    }
     if (surface.resizeObserver) {
         try {
             surface.resizeObserver.disconnect();
@@ -634,23 +643,32 @@ async function _mapvProbeVfs(ctx, { silent = true } = {}) {
 }
 
 function _mapvComputeDisplaySize(surface, srcW, srcH, zoom) {
-    if (srcW <= 0 || srcH <= 0) return { dw: 0, dh: 0, scale: 1 };
+    if (srcW <= 0 || srcH <= 0) return { dw: 0, dh: 0, physW: 0, physH: 0, scale: 1 };
+    const dpr = getDevicePixelRatio();
     if (zoom === 'fit') {
         const stage = surface && surface.dom && surface.dom.stage;
-        const availW = stage ? Math.max(64, stage.clientWidth - 20) : 320;
-        const availH = stage ? Math.max(64, stage.clientHeight - 20) : 260;
-        const ratio = Math.min(availW / srcW, availH / srcH);
+        const availPhysW = stage ? Math.max(64, Math.floor((stage.clientWidth - 20) * dpr)) : Math.round(320 * dpr);
+        const availPhysH = stage ? Math.max(64, Math.floor((stage.clientHeight - 20) * dpr)) : Math.round(260 * dpr);
+        const ratio = Math.min(availPhysW / srcW, availPhysH / srcH);
         const scale = Math.max(0.05, Math.min(4, ratio));
+        const physW = Math.max(1, Math.round(srcW * scale));
+        const physH = Math.max(1, Math.round(srcH * scale));
         return {
-            dw: Math.max(1, Math.round(srcW * scale)),
-            dh: Math.max(1, Math.round(srcH * scale)),
+            dw: physW / dpr,
+            dh: physH / dpr,
+            physW,
+            physH,
             scale
         };
     }
     const factor = Number(zoom) || 1;
+    const physW = Math.max(1, Math.round(srcW * factor));
+    const physH = Math.max(1, Math.round(srcH * factor));
     return {
-        dw: Math.max(1, Math.round(srcW * factor)),
-        dh: Math.max(1, Math.round(srcH * factor)),
+        dw: physW / dpr,
+        dh: physH / dpr,
+        physW,
+        physH,
         scale: factor
     };
 }
@@ -687,20 +705,24 @@ function _mapvBlitToSurface(surface, ctx) {
         g.drawImage(ctx.previewCanvas, 0, 0);
     }
 
-    const { dw, dh, scale } = _mapvComputeDisplaySize(surface, srcW, srcH, ctx.zoom);
+    const { dw, dh, physW, scale } = _mapvComputeDisplaySize(surface, srcW, srcH, ctx.zoom);
     surface.lastScale = scale;
     if (surface.zoomCtrl) {
         surface.zoomCtrl.setZoom(Math.round(scale * 100), ctx.zoom === 'fit');
     }
     canvas.style.width = `${dw}px`;
     canvas.style.height = `${dh}px`;
-    canvas.classList.toggle('is-pixelated', Number(ctx.zoom) >= 2 || (ctx.renderMode === 'embedded' && dw > srcW));
+    canvas.classList.toggle('is-pixelated', Number(ctx.zoom) >= 1 || (ctx.renderMode === 'embedded' && physW >= srcW));
 
     if (stage) {
         const canPan = ctx.zoom !== 'fit' && (dw > stage.clientWidth - 8 || dh > stage.clientHeight - 8);
         stage.classList.toggle('is-zoomed', canPan);
         stage.classList.toggle('is-pannable', canPan);
     }
+    snapElementToPixel(canvas);
+    requestAnimationFrame(() => {
+        if (!ctx.disposed && !canvas.hidden) snapElementToPixel(canvas);
+    });
 }
 
 async function _mapvRenderPreview(ctx) {
@@ -2032,11 +2054,21 @@ function _mapvMountSurface(ctx, container, mode) {
                 if (ctx.disposed) return;
                 if (ctx.zoom === 'fit') {
                     _mapvBlitToSurface(surface, ctx);
+                } else if (d.canvas && !d.canvas.hidden) {
+                    snapElementToPixel(d.canvas);
                 }
             });
             ro.observe(d.stage);
             surface.resizeObserver = ro;
         }
+        surface.unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+            if (ctx.disposed) return;
+            if (dprChanged) {
+                _mapvBlitToSurface(surface, ctx);
+            } else if (d.canvas && !d.canvas.hidden) {
+                snapElementToPixel(d.canvas);
+            }
+        });
     }
 
     if (d.root) {

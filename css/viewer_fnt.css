@@ -963,8 +963,9 @@ body.ame-pip-host .fnt-diff-list {
 }
 
 .fnt-diff-mini-canvas {
-    width: 24px;
-    height: 24px;
+    box-sizing: content-box;
+    display: block;
+    flex-shrink: 0;
     background: #0a0d14;
     border: 1px solid rgba(74, 85, 104, 0.55);
     border-radius: 3px;

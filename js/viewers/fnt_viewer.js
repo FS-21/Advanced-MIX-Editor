@@ -33,7 +33,10 @@ import {
     refreshTooltips,
     toggleInspectorDrawer,
     createZoomStepper,
-    enhanceNumberSteppers
+    enhanceNumberSteppers,
+    getDevicePixelRatio,
+    snapElementToPixel,
+    watchDevicePixelRatio
 } from '../core/ui.js';
 import {
     joinDiskPath,
@@ -926,10 +929,11 @@ function _fntvDrawRgbaToZoomCanvas(canvas, rgba, srcW, srcH, zoomPct, {
     const scale = Math.max(1, Math.round(Number(zoomPct) / 100));
     const drawW = Math.max(1, srcW * scale);
     const drawH = Math.max(1, srcH * scale);
+    const dpr = getDevicePixelRatio();
     canvas.width = drawW;
     canvas.height = drawH;
-    canvas.style.width = `${drawW}px`;
-    canvas.style.height = `${drawH}px`;
+    canvas.style.width = `${drawW / dpr}px`;
+    canvas.style.height = `${drawH / dpr}px`;
     const g = canvas.getContext('2d');
     if (!g) return;
     g.imageSmoothingEnabled = false;
@@ -966,20 +970,13 @@ function _fntvDrawRgbaToZoomCanvas(canvas, rgba, srcW, srcH, zoomPct, {
         g.drawImage(tmp, 0, 0, srcW, srcH, 0, 0, drawW, drawH);
     }
     if (showGrid && scale >= 4) {
-        g.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-        g.lineWidth = 1;
-        g.beginPath();
+        g.fillStyle = 'rgba(255, 255, 255, 0.14)';
         for (let x = 1; x < srcW; x++) {
-            const px = x * scale + 0.5;
-            g.moveTo(px, 0);
-            g.lineTo(px, drawH);
+            g.fillRect(x * scale, 0, 1, drawH);
         }
         for (let y = 1; y < srcH; y++) {
-            const py = y * scale + 0.5;
-            g.moveTo(0, py);
-            g.lineTo(drawW, py);
+            g.fillRect(0, y * scale, drawW, 1);
         }
-        g.stroke();
     }
     if (showAutoGuides && autoGuides && scale >= 2) {
         const yBaseOff = showBounds ? 0 : (glyphY || 0);
@@ -1026,6 +1023,8 @@ function _fntvDrawRgbaToZoomCanvas(canvas, rgba, srcW, srcH, zoomPct, {
         }
         g.restore();
     }
+    snapElementToPixel(canvas);
+    requestAnimationFrame(() => snapElementToPixel(canvas));
 }
 
 /* ==========================================================================
@@ -2920,6 +2919,7 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
     let previewTimer = null;
     let resizeRaf = 0;
     let layoutObserver = null;
+    let unsubDpr = null;
 
     const closePrimaryOnce = () => {
         if (ctx.sessionId) {
@@ -2948,6 +2948,10 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
         if (layoutObserver) {
             try { layoutObserver.disconnect(); } catch (_) {}
             layoutObserver = null;
+        }
+        if (typeof unsubDpr === 'function') {
+            try { unsubDpr(); } catch (_) {}
+            unsubDpr = null;
         }
         atlasRegistry.forEach((meta) => {
             if (meta.scrollRaf) {
@@ -3396,8 +3400,9 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
             const g = selectedCode !== null ? glyphCacheA.get(selectedCode) : null;
             const sw = showBounds ? Math.max(1, summary.fontWidth || 8) : Math.max(1, g ? g.width : 8);
             const sh = showBounds ? Math.max(1, summary.fontHeight || 12) : Math.max(1, g ? g.height : 12);
-            const availW = Math.max(80, (detailStageEl ? detailStageEl.clientWidth : 200) - 24);
-            const availH = Math.max(80, (detailStageEl ? detailStageEl.clientHeight : 160) - 24);
+            const dpr = getDevicePixelRatio();
+            const availW = Math.max(80, Math.floor(((detailStageEl ? detailStageEl.clientWidth : 200) - 24) * dpr));
+            const availH = Math.max(80, Math.floor(((detailStageEl ? detailStageEl.clientHeight : 160) - 24) * dpr));
             const fit = Math.max(100, Math.min(2400, Math.floor(Math.min(availW / sw, availH / sh)) * 100));
             detailZoomPct = fit;
             detailZoomCtrl.setZoom(fit, true);
@@ -3601,25 +3606,28 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
         const pad = 3;
         const tileW = cellW * scale + pad * 2;
         const tileH = cellH * scale + pad * 2;
+        const dpr = getDevicePixelRatio();
+        const cssTileW = tileW / dpr;
+        const cssTileH = tileH / dpr;
         const count = Math.max(1, meta.totalCount);
 
-        let cols = computeAtlasCols(wrap, tileW, isVirtual);
+        let cols = computeAtlasCols(wrap, cssTileW, isVirtual);
         let totalRows = Math.ceil(count / cols);
         let totalW = cols * tileW;
         let totalH = totalRows * tileH;
 
         if (isVirtual && spacer) {
-            spacer.style.width = `${totalW}px`;
-            spacer.style.height = `${totalH}px`;
+            spacer.style.width = `${totalW / dpr}px`;
+            spacer.style.height = `${totalH / dpr}px`;
             // Re-check width once spacer triggers the vertical scrollbar so no horizontal scrollbar appears.
-            const adjustedCols = computeAtlasCols(wrap, tileW, true);
+            const adjustedCols = computeAtlasCols(wrap, cssTileW, true);
             if (adjustedCols !== cols) {
                 cols = adjustedCols;
                 totalRows = Math.ceil(count / cols);
                 totalW = cols * tileW;
                 totalH = totalRows * tileH;
-                spacer.style.width = `${totalW}px`;
-                spacer.style.height = `${totalH}px`;
+                spacer.style.width = `${totalW / dpr}px`;
+                spacer.style.height = `${totalH / dpr}px`;
             }
         }
 
@@ -3630,31 +3638,32 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
         let startRow = 0;
         let endRow = totalRows - 1;
         if (isVirtual && wrap) {
-            const viewH = Math.max(tileH * 4, wrap.clientHeight || 360);
+            const viewH = Math.max(cssTileH * 4, wrap.clientHeight || 360);
             const scrollTop = Math.max(0, wrap.scrollTop || 0);
             const overscan = 2;
-            startRow = Math.max(0, Math.floor(scrollTop / tileH) - overscan);
-            endRow = Math.min(totalRows - 1, Math.ceil((scrollTop + viewH) / tileH) + overscan);
+            startRow = Math.max(0, Math.floor(scrollTop / cssTileH) - overscan);
+            endRow = Math.min(totalRows - 1, Math.ceil((scrollTop + viewH) / cssTileH) + overscan);
         }
 
         const viewRows = Math.max(1, endRow - startRow + 1);
         const canvasW = totalW;
         const canvasH = viewRows * tileH;
-        const canvasTopPx = startRow * tileH;
+        const canvasTopCss = (startRow * tileH) / dpr;
         meta.viewStartRow = startRow;
         meta.viewRows = viewRows;
-        meta.canvasTopPx = canvasTopPx;
+        meta.canvasTopPx = canvasTopCss;
 
         if (canvas.width !== canvasW || canvas.height !== canvasH) {
             canvas.width = canvasW;
             canvas.height = canvasH;
             meta.imgData = null;
         }
-        canvas.style.width = `${canvasW}px`;
-        canvas.style.height = `${canvasH}px`;
+        canvas.style.width = `${canvasW / dpr}px`;
+        canvas.style.height = `${canvasH / dpr}px`;
         if (isVirtual) {
-            canvas.style.top = `${canvasTopPx}px`;
+            canvas.style.top = `${canvasTopCss}px`;
         }
+        snapElementToPixel(canvas);
 
         const g = canvas.getContext('2d');
         if (!g) return;
@@ -4190,6 +4199,7 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
         await fetchGlyphCodes(ctx.sessionId, glyphCacheA, needed);
         if (isStale()) return;
         const zoomFactor = Math.max(0.25, (Number(previewZoomPct) || 200) / 100);
+        const dpr = getDevicePixelRatio();
         const stageInnerW = pvStageEl && pvStageEl.clientWidth > 0
             ? Math.max(80, pvStageEl.clientWidth - 36)
             : 440;
@@ -4197,7 +4207,7 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
             encoding,
             spacing: previewSpacing,
             wrap: previewWrap,
-            maxWidthPx: Math.floor(stageInnerW / zoomFactor),
+            maxWidthPx: Math.floor((stageInnerW * dpr) / zoomFactor),
             shadow: previewShadow,
             shadowX,
             shadowY,
@@ -6067,6 +6077,22 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
         if (blocksHostEl) layoutObserver.observe(blocksHostEl);
         if (pvStageEl) layoutObserver.observe(pvStageEl);
     }
+
+    unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (isStale()) return;
+        if (dprChanged) {
+            repaintAllAtlases();
+            renderDetailGlyph();
+            renderTextPreview();
+            if (activeTab === 'compare' && compareSummary) {
+                renderDiffListPage();
+                renderDiffDetail();
+                renderDiffTextStack();
+            }
+        } else {
+            mountEl.querySelectorAll('canvas').forEach(snapElementToPixel);
+        }
+    });
 
     if (opts && opts.initialCompareTarget) {
         await loadComparisonFont(opts.initialCompareTarget, opts.initialCompareName || 'Font B');

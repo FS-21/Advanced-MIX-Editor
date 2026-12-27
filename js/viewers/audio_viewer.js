@@ -29,7 +29,8 @@ import {
     escapeHtml,
     showNotification,
     refreshTooltips,
-    toggleInspectorDrawer
+    toggleInspectorDrawer,
+    watchDevicePixelRatio
 } from '../core/ui.js';
 import {
     _dlgValidateFileName,
@@ -1240,6 +1241,7 @@ async function _avRenderAudioViewer(pane, entry, mountEl, opts = {}) {
     let lastNotifiedDirty = null;
     let transferredToRebind = false;
     let resizeObs = null;
+    let unsubDpr = null;
 
     const focusCard = () => {
         if (cardEl && typeof cardEl.focus === 'function') {
@@ -3025,6 +3027,9 @@ async function _avRenderAudioViewer(pane, entry, mountEl, opts = {}) {
         });
         resizeObs.observe(waveWrap);
     }
+    unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (dprChanged && !isStale()) drawWaveform();
+    });
 
     const playerCtx = {
         targetKey,
@@ -3069,6 +3074,10 @@ async function _avRenderAudioViewer(pane, entry, mountEl, opts = {}) {
         if (resizeObs) {
             try { resizeObs.disconnect(); } catch (_) {}
             resizeObs = null;
+        }
+        if (typeof unsubDpr === 'function') {
+            try { unsubDpr(); } catch (_) {}
+            unsubDpr = null;
         }
         if (!transferredToRebind) {
             undoStack.length = 0;

@@ -42,7 +42,10 @@ import {
     hideAllPopups,
     toggleInspectorDrawer,
     createZoomStepper,
-    showContextMenu
+    showContextMenu,
+    getDevicePixelRatio,
+    snapElementToPixel,
+    watchDevicePixelRatio
 } from '../core/ui.js';
 import {
     _dlgIsBuiltinPaletteTarget,
@@ -2870,6 +2873,7 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
         if (!canvasEl || !stageEl) return;
         const w = Math.max(1, Number(info.width) || canvasEl.width || 1);
         const h = Math.max(1, Number(info.height) || canvasEl.height || 1);
+        const dpr = getDevicePixelRatio();
         const prevW = stageEl.scrollWidth;
         const prevH = stageEl.scrollHeight;
         const ratioX = (recenterMode === 'preserve' && prevW > stageEl.clientWidth + 1)
@@ -2881,9 +2885,9 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
 
         let scale = 1;
         if (_shpvUiPrefs.zoom === 'fit') {
-            const availW = Math.max(64, (stageEl.clientWidth || 260) - 24);
-            const availH = Math.max(64, (stageEl.clientHeight || 200) - 24);
-            const fitScale = Math.min(availW / w, availH / h);
+            const availPhysW = Math.max(64, Math.floor(((stageEl.clientWidth || 260) - 24) * dpr));
+            const availPhysH = Math.max(64, Math.floor(((stageEl.clientHeight || 200) - 24) * dpr));
+            const fitScale = Math.min(availPhysW / w, availPhysH / h);
             scale = fitScale >= 1 ? Math.max(1, Math.min(8, Math.floor(fitScale))) : Math.max(0.1, fitScale);
         } else {
             scale = Math.max(_SHPV_ZOOM_MIN_PCT / 100, Math.min(_SHPV_ZOOM_MAX_PCT / 100, Number(_shpvUiPrefs.zoom) || 1));
@@ -2892,10 +2896,16 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
         if (zoomCtrl) {
             zoomCtrl.setZoom(Math.round(scale * 100), _shpvUiPrefs.zoom === 'fit');
         }
-        const dispW = Math.max(1, Math.round(w * scale));
-        const dispH = Math.max(1, Math.round(h * scale));
+        const physW = Math.max(1, Math.round(w * scale));
+        const physH = Math.max(1, Math.round(h * scale));
+        const dispW = physW / dpr;
+        const dispH = physH / dpr;
         canvasEl.style.width = `${dispW}px`;
         canvasEl.style.height = `${dispH}px`;
+        if (canvasWrapEl) {
+            canvasWrapEl.style.width = `${dispW}px`;
+            canvasWrapEl.style.height = `${dispH}px`;
+        }
 
         if (stageEl.clientWidth > 0 && stageEl.clientHeight > 0) {
             const shouldPosition = !hasCenteredInitialScroll || recenterMode === 'preserve' || recenterMode === 'center';
@@ -2913,6 +2923,10 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
         }
         if (stagePanCtrl) stagePanCtrl.syncPannable();
         updateBboxOverlay();
+        snapElementToPixel(canvasWrapEl || canvasEl);
+        requestAnimationFrame(() => {
+            if (!isStale()) snapElementToPixel(canvasWrapEl || canvasEl);
+        });
     };
 
     const updateBboxOverlay = () => {
@@ -3313,6 +3327,11 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
 
         if (!_shpvUiPrefs.thumbsExpanded || visCount === 0) return;
 
+        const dpr = getDevicePixelRatio();
+        const maxThumbPhysW = Math.min(128, Math.max(16, Math.round(48 * dpr)));
+        const maxThumbPhysH = Math.min(128, Math.max(16, Math.round(43 * dpr)));
+        const reqThumbSize = Math.min(128, Math.max(48, Math.max(maxThumbPhysW, maxThumbPhysH)));
+
         for (let start = 0; start < visCount; start += _SHPV_THUMB_BATCH_SIZE) {
             if (isStale() || myGen !== thumbRenderGen || !_shpvUiPrefs.thumbsExpanded) return;
             const count = Math.min(_SHPV_THUMB_BATCH_SIZE, visCount - start);
@@ -3322,7 +3341,7 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
                     sessionId,
                     startIndex: apiStartIndex,
                     count,
-                    thumbSize: 48,
+                    thumbSize: reqThumbSize,
                     paletteColorsRgb8: getEffectivePaletteColors(),
                     transparentZero: !!_shpvUiPrefs.transparentZero,
                     remapRgb: getEffectiveRemapRgb(),
@@ -3343,6 +3362,12 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
                         imgData.data.set(th.rgba);
                         c2d.putImageData(imgData, 0, 0);
                     }
+                    const fitS = Math.min(1, maxThumbPhysW / th.width, maxThumbPhysH / th.height);
+                    const physW = Math.max(1, Math.round(th.width * fitS));
+                    const physH = Math.max(1, Math.round(th.height * fitS));
+                    cEl.style.width = `${physW / dpr}px`;
+                    cEl.style.height = `${physH / dpr}px`;
+                    snapElementToPixel(cEl);
                 }
             } catch (err) {
                 console.warn('[shp_viewer] renderShpThumbnails warning:', err);
@@ -3529,19 +3554,39 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
         stepFrame
     };
 
+    const snapShpThumbs = () => {
+        if (!thumbStripEl) return;
+        thumbStripEl.querySelectorAll('canvas[data-thumb-canvas]').forEach(snapElementToPixel);
+    };
+
     const resizeObserver = typeof ResizeObserver === 'function'
         ? new ResizeObserver(() => {
             if (isStale()) return;
             if (_shpvUiPrefs.zoom === 'fit') {
                 applyCanvasDisplaySize();
-            } else if (stagePanCtrl) {
-                stagePanCtrl.syncPannable();
+            } else {
+                if (stagePanCtrl) stagePanCtrl.syncPannable();
+                snapElementToPixel(canvasWrapEl || canvasEl);
             }
+            snapShpThumbs();
         })
         : null;
     if (resizeObserver && stageEl) {
         resizeObserver.observe(stageEl);
     }
+
+    const unsubDpr = watchDevicePixelRatio(({ dprChanged }) => {
+        if (isStale()) return;
+        if (dprChanged) {
+            applyCanvasDisplaySize('preserve');
+            if (_shpvUiPrefs.thumbsExpanded) {
+                renderThumbStrip();
+            }
+        } else {
+            snapElementToPixel(canvasWrapEl || canvasEl);
+            snapShpThumbs();
+        }
+    });
 
     let thumbDragState = null;
 
@@ -3683,6 +3728,9 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
         }
         if (resizeObserver) {
             try { resizeObserver.disconnect(); } catch (_) {}
+        }
+        if (typeof unsubDpr === 'function') {
+            try { unsubDpr(); } catch (_) {}
         }
         if (_shpvPopoverOwnerCtx === ctxObj) {
             _shpvClosePalettePopover(false);

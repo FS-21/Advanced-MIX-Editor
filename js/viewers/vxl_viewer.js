@@ -5028,6 +5028,69 @@ function _vxlvHwsApplyRotation(m, rDelta, pivot) {
     ];
 }
 
+/** Rotates a section matrix around a fixed anchor point expressed in HVA translation units. */
+function _vxlvHwsApplyRotationAroundAnchor(m, rDelta, anchorHva) {
+    return _vxlvHwsApplyRotation(m, rDelta, [
+        anchorHva[0] - m[3],
+        anchorHva[1] - m[7],
+        anchorHva[2] - m[11]
+    ]);
+}
+
+function _vxlvHwsInvert3(a) {
+    const c00 = a[4] * a[8] - a[5] * a[7];
+    const c01 = -(a[3] * a[8] - a[5] * a[6]);
+    const c02 = a[3] * a[7] - a[4] * a[6];
+    const det = a[0] * c00 + a[1] * c01 + a[2] * c02;
+    if (Math.abs(det) < 1e-8) return null;
+    const inv = 1 / det;
+    return [
+        c00 * inv,
+        -(a[1] * a[8] - a[2] * a[7]) * inv,
+        (a[1] * a[5] - a[2] * a[4]) * inv,
+        c01 * inv,
+        (a[0] * a[8] - a[2] * a[6]) * inv,
+        -(a[0] * a[5] - a[2] * a[3]) * inv,
+        c02 * inv,
+        -(a[0] * a[7] - a[1] * a[6]) * inv,
+        (a[0] * a[4] - a[1] * a[3]) * inv
+    ];
+}
+
+/** Interpolates between two 3x4 HVA matrices while keeping the point pinned at anchorHva stationary. */
+function _vxlvHwsInterpAroundAnchor(mA, mB, t, anchorHva) {
+    const base = vxlInterpMatrix3x4(mA, mB, t);
+    if (!anchorHva) return base;
+    const u = Math.max(0, Math.min(1, Number(t) || 0));
+    if (u <= 1e-6) return mA.slice(0, 12);
+    if (u >= 1 - 1e-6) return mB.slice(0, 12);
+    const invA = _vxlvHwsInvert3(_vxlvHwsMat3Of(mA));
+    const invB = _vxlvHwsInvert3(_vxlvHwsMat3Of(mB));
+    if (!invA || !invB) return base;
+    const ra = [anchorHva[0] - mA[3], anchorHva[1] - mA[7], anchorHva[2] - mA[11]];
+    const rb = [anchorHva[0] - mB[3], anchorHva[1] - mB[7], anchorHva[2] - mB[11]];
+    const dA = [
+        invA[0] * ra[0] + invA[1] * ra[1] + invA[2] * ra[2],
+        invA[3] * ra[0] + invA[4] * ra[1] + invA[5] * ra[2],
+        invA[6] * ra[0] + invA[7] * ra[1] + invA[8] * ra[2]
+    ];
+    const dB = [
+        invB[0] * rb[0] + invB[1] * rb[1] + invB[2] * rb[2],
+        invB[3] * rb[0] + invB[4] * rb[1] + invB[5] * rb[2],
+        invB[6] * rb[0] + invB[7] * rb[1] + invB[8] * rb[2]
+    ];
+    const du = [
+        dA[0] + (dB[0] - dA[0]) * u,
+        dA[1] + (dB[1] - dA[1]) * u,
+        dA[2] + (dB[2] - dA[2]) * u
+    ];
+    return [
+        base[0], base[1], base[2], anchorHva[0] - (base[0] * du[0] + base[1] * du[1] + base[2] * du[2]),
+        base[4], base[5], base[6], anchorHva[1] - (base[4] * du[0] + base[5] * du[1] + base[6] * du[2]),
+        base[8], base[9], base[10], anchorHva[2] - (base[8] * du[0] + base[9] * du[1] + base[10] * du[2])
+    ];
+}
+
 function _vxlvHwsScaleColumns(m, ratio) {
     const n = m.slice(0, 12);
     n[0] *= ratio[0]; n[4] *= ratio[0]; n[8] *= ratio[0];
@@ -5040,8 +5103,13 @@ function _vxlvHwsRotationDelta(pose, nextEulerDeg) {
     return _vxlvHwsMul3(_vxlvHwsEulerToMat3(nextEulerDeg), _vxlvHwsTranspose3(pose.rotation));
 }
 
-function _vxlvHwsBlendFrames(frameA, frameB, t) {
-    return frameA.map((m, s) => vxlInterpMatrix3x4(m, frameB[s] || m, t));
+function _vxlvHwsBlendFrames(frameA, frameB, t, anchorForSectionFn = null) {
+    return frameA.map((m, s) => {
+        const anchorHva = typeof anchorForSectionFn === 'function' ? anchorForSectionFn(s) : null;
+        return anchorHva
+            ? _vxlvHwsInterpAroundAnchor(m, frameB[s] || m, t, anchorHva)
+            : vxlInterpMatrix3x4(m, frameB[s] || m, t);
+    });
 }
 
 function _vxlvHwsMatrixToTsv(m) {
@@ -5221,12 +5289,31 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     const companionOpacityModes = new Map();
 
     // In-memory animation model: frames x sections of row-major 3x4 matrices, plus editable section names.
+    let renderer = null;
     let frames = _vxlvHwsFramesFromFlat(hvaInfo.matrices, hvaInfo.numFrames, sectionCount);
     let baselineFrames = _vxlvHwsCloneFrames(frames);
     let frameLinks = frames.map(() => null);
     let sectionNames = sections.map((s) => String(s.name || ''));
     let baselineSectionNames = sectionNames.slice();
-    const cloneFrameLinks = (arr) => arr.map((l) => (l ? { all: !!l.all, secs: Array.isArray(l.secs) ? l.secs.slice() : null } : null));
+    const getSectionTranslationScale = (secIdx) => {
+        if (renderer && typeof renderer.getSectionPivotWorld === 'function') {
+            const info = renderer.getSectionPivotWorld(secIdx, [0, 0, 0], pairedPartIndex);
+            if (info && Number.isFinite(info.translationScale) && Math.abs(info.translationScale) > 1e-6) {
+                return info.translationScale;
+            }
+        }
+        return 1.0;
+    };
+    const worldToSectionHvaAnchor = (worldPt, secIdx) => {
+        if (!Array.isArray(worldPt) || worldPt.length < 3) return null;
+        const sc = getSectionTranslationScale(secIdx);
+        return [worldPt[0] / sc, worldPt[1] / sc, worldPt[2] / sc];
+    };
+    const cloneFrameLinks = (arr) => arr.map((l) => (l ? {
+        all: !!l.all,
+        secs: Array.isArray(l.secs) ? l.secs.slice() : null,
+        anchorWorld: Array.isArray(l.anchorWorld) ? l.anchorWorld.slice(0, 3) : null
+    } : null));
     const isFrameDynamic = (idx) => Boolean(frameLinks[idx]);
     const recomputeDynamicFrames = () => {
         while (frameLinks.length < frames.length) frameLinks.push(null);
@@ -5250,7 +5337,10 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
                 const secSet = (!lnk.all && Array.isArray(lnk.secs)) ? new Set(lnk.secs) : null;
                 frames[f] = frames[a].map((mA, s) => {
                     const mB = frames[b][s] || mA;
-                    if (lnk.all || (secSet && secSet.has(s))) return vxlInterpMatrix3x4(mA, mB, u);
+                    if (lnk.all || (secSet && secSet.has(s))) {
+                        const ancHva = lnk.anchorWorld ? worldToSectionHvaAnchor(lnk.anchorWorld, s) : null;
+                        return ancHva ? _vxlvHwsInterpAroundAnchor(mA, mB, u, ancHva) : vxlInterpMatrix3x4(mA, mB, u);
+                    }
                     return _vxlvHwsCloneMatrix(mA);
                 });
             }
@@ -5263,7 +5353,17 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     let applyAll = false;
     let posStep = 1;
     let rotStep = 5;
-    const pivot = [0, 0, 0];
+    let anchorPinned = false;
+    let anchorWorld = null;
+    let anchorPickMeta = null;
+    let pickingPin = false;
+    let pinHover = null;
+    let pinPickPress = null;
+    let pinPickRaf = null;
+    let pendingPinPick = null;
+    const getActiveAnchorHva = (secIdx = selSec) => (
+        anchorPinned && anchorWorld ? worldToSectionHvaAnchor(anchorWorld, secIdx) : null
+    );
     let poseClip = null;
     let frameClip = null;
     const hiddenSecs = new Set();
@@ -5451,6 +5551,9 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
                             <button type="button" class="vxl-seg-btn" data-hvaws-gizmo-mode="orbit" data-tooltip="${escapeHtml(t('tt_hva_ws_gizmo_orbit'))}">${escapeHtml(t('hva_ws_gizmo_orbit'))}</button>
                             <button type="button" class="vxl-seg-btn" data-hvaws-gizmo-mode="move" data-tooltip="${escapeHtml(t('tt_hva_ws_gizmo_move'))}">${escapeHtml(t('hva_ws_gizmo_move'))}</button>
                             <button type="button" class="vxl-seg-btn" data-hvaws-gizmo-mode="rotate" data-tooltip="${escapeHtml(t('tt_hva_ws_gizmo_rotate'))}">${escapeHtml(t('hva_ws_gizmo_rotate'))}</button>
+                            <span class="hva-ws-gizmo-sep" aria-hidden="true"></span>
+                            <button type="button" class="vxl-seg-btn hva-ws-pin-btn" data-hvaws-pin-pick data-tooltip="${escapeHtml(t('tt_hva_ws_pin_pick'))}"${isPaired ? '' : ' disabled'}>${ICONS.pin}<span>${escapeHtml(t('hva_ws_pin_btn'))}</span></button>
+                            <button type="button" class="vxl-seg-btn hva-ws-pin-clear-btn" data-hvaws-pin-clear data-tooltip="${escapeHtml(t('tt_hva_ws_pin_clear'))}" hidden>${ICONS.close}</button>
                         </div>
                         <div class="hva-gizmo-badge" data-hvaws-gizmo-badge hidden></div>
                         <div class="vxl-stage-zoom-btns">
@@ -5507,8 +5610,21 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
                             </div>
                             ${axisRowsHtml('rot')}
                         </div>
-                        <div class="hva-ws-group">
-                            <div class="hva-ws-group-hdr is-collapsible" data-hvaws-collapse="pivot"><span>${escapeHtml(t('hva_ws_pivot'))}</span><span data-hvaws-collapse-mark>▸</span></div>
+                        <div class="hva-ws-group hva-ws-anchor-group" data-hvaws-anchor-group>
+                            <div class="hva-ws-group-hdr is-collapsible" data-hvaws-collapse="pivot">
+                                <span class="hva-ws-anchor-title">
+                                    ${ICONS.pin}
+                                    <span>${escapeHtml(t('hva_ws_pivot'))}</span>
+                                    <span class="hva-ws-anchor-badge" data-hvaws-pin-badge hidden>${escapeHtml(t('hva_ws_pin_active'))}</span>
+                                </span>
+                                <span data-hvaws-collapse-mark>▸</span>
+                            </div>
+                            <div class="hva-ws-anchor-bar">
+                                <button type="button" class="vxl-chip-btn hva-ws-pin-chip" data-hvaws-pin-pick-panel data-tooltip="${escapeHtml(t('tt_hva_ws_pin_pick'))}"${isPaired ? '' : ' disabled'}>${ICONS.pin}<span>${escapeHtml(t('hva_ws_pin_pick_model'))}</span></button>
+                                <button type="button" class="vxl-chip-btn" data-hvaws-pin-origin data-tooltip="${escapeHtml(t('tt_hva_ws_pin_origin'))}">${ICONS.center}<span>${escapeHtml(t('hva_ws_pin_origin'))}</span></button>
+                                <button type="button" class="vxl-chip-btn hva-ws-pin-unpin" data-hvaws-pin-clear-panel data-tooltip="${escapeHtml(t('tt_hva_ws_pin_clear'))}" hidden>${ICONS.close}<span>${escapeHtml(t('hva_ws_pin_unpin'))}</span></button>
+                            </div>
+                            <div class="hva-ws-anchor-meta" data-hvaws-pin-meta hidden></div>
                             <div data-hvaws-collapse-body="pivot" hidden>${axisRowsHtml('pivot')}</div>
                         </div>
                         <div class="hva-ws-group">
@@ -5602,6 +5718,14 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     const gizmoBarEl = q('.hva-ws-gizmo-bar');
     const gizmoBadgeEl = q('[data-hvaws-gizmo-badge]');
     const stageHintEl = q('[data-hvaws-stage-hint]');
+    const pinPickBarBtn = q('[data-hvaws-pin-pick]');
+    const pinClearBarBtn = q('[data-hvaws-pin-clear]');
+    const pinPickPanelBtn = q('[data-hvaws-pin-pick-panel]');
+    const pinOriginBtn = q('[data-hvaws-pin-origin]');
+    const pinClearPanelBtn = q('[data-hvaws-pin-clear-panel]');
+    const pinBadgeEl = q('[data-hvaws-pin-badge]');
+    const pinMetaEl = q('[data-hvaws-pin-meta]');
+    const anchorGroupEl = q('[data-hvaws-anchor-group]');
     const isReadOnlyArchive = Boolean(pane && pane.location && pane.location.kind === 'bag');
     let gizmoMode = (!isReadOnlyArchive && sectionCount > 0) ? 'move' : 'orbit';
     let gizmoHover = null;
@@ -5630,7 +5754,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         if (!renderer || isStale() || gizmoMode === 'orbit' || isReadOnlyArchive || sectionCount <= 0 || isFrameDynamic(currentFrame)) return null;
         if (typeof renderer.getCameraBasis !== 'function') return null;
         const pivInfo = (typeof renderer.getSectionPivotWorld === 'function'
-            ? renderer.getSectionPivotWorld(selSec, pivot, pairedPartIndex)
+            ? renderer.getSectionPivotWorld(selSec, [0, 0, 0], pairedPartIndex)
             : null) || { origin: [0, 0, 0], translationScale: 1.0, visible: true };
         const basis = renderer.getCameraBasis();
         if (!basis || basis.width < 24 || basis.height < 24) return null;
@@ -5729,13 +5853,20 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         return null;
     };
     const drawViewportGizmo = () => {
-        if (!gizmoCanvasEl) return;
+        if (!gizmoCanvasEl || !renderer || isStale()) return;
         const geom = computeGizmoGeom();
-        if (!geom) {
+        const canProject = typeof renderer.projectWorld === 'function';
+        const showAnchor = Boolean(anchorPinned && anchorWorld && canProject);
+        const showHover = Boolean(pickingPin && pinHover && pinHover.worldPos && canProject);
+        if (!geom && !showAnchor && !showHover) {
             gizmoCanvasEl.hidden = true;
             return;
         }
-        const { basis, origin, axes } = geom;
+        const basis = (geom && geom.basis) || (typeof renderer.getCameraBasis === 'function' ? renderer.getCameraBasis() : null);
+        if (!basis || basis.width < 12 || basis.height < 12) {
+            gizmoCanvasEl.hidden = true;
+            return;
+        }
         const dpr = basis.dpr || 1;
         const pw = Math.max(1, Math.round(basis.width * dpr));
         const ph = Math.max(1, Math.round(basis.height * dpr));
@@ -5753,6 +5884,138 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         g.textBaseline = 'middle';
         g.lineCap = 'round';
         g.lineJoin = 'round';
+
+        const worldPerPx = (basis.halfH * 2) / Math.max(1, basis.height);
+
+        // Layer 1: 3D Rotation Anchor Pin marker (always visible when pinned, even in Orbit or Playback)
+        if (showAnchor) {
+            const worldPt = typeof renderer.partBaseWorldToWorld === 'function'
+                ? renderer.partBaseWorldToWorld(anchorWorld, pairedPartIndex)
+                : anchorWorld;
+            const sp = renderer.projectWorld(worldPt);
+            if (sp && Number.isFinite(sp.x) && Number.isFinite(sp.y)) {
+                const rotActive = Boolean(gizmoDrag && gizmoDrag.kind === 'rotate');
+                const axisWorldLen = Math.max(0.25, 14 * worldPerPx);
+                // Short 3D orientation cross ticks through the pinned voxel
+                for (let i = 0; i < _gizmoAxisDefs.length; i++) {
+                    const def = _gizmoAxisDefs[i];
+                    const pNeg = renderer.projectWorld([
+                        worldPt[0] - def.dir[0] * axisWorldLen,
+                        worldPt[1] - def.dir[1] * axisWorldLen,
+                        worldPt[2] - def.dir[2] * axisWorldLen
+                    ]);
+                    const pPos = renderer.projectWorld([
+                        worldPt[0] + def.dir[0] * axisWorldLen,
+                        worldPt[1] + def.dir[1] * axisWorldLen,
+                        worldPt[2] + def.dir[2] * axisWorldLen
+                    ]);
+                    g.strokeStyle = 'rgba(9, 13, 22, 0.72)';
+                    g.lineWidth = 3.2;
+                    g.beginPath();
+                    g.moveTo(pNeg.x, pNeg.y);
+                    g.lineTo(pPos.x, pPos.y);
+                    g.stroke();
+                    g.strokeStyle = def.color;
+                    g.globalAlpha = rotActive && gizmoDrag.axis === def.axis ? 0.95 : 0.62;
+                    g.lineWidth = rotActive && gizmoDrag.axis === def.axis ? 2.1 : 1.3;
+                    g.beginPath();
+                    g.moveTo(pNeg.x, pNeg.y);
+                    g.lineTo(pPos.x, pPos.y);
+                    g.stroke();
+                    g.globalAlpha = 1;
+                }
+
+                const ringR = rotActive ? 11 : 9.5;
+                const col = rotActive ? '#fde047' : '#fbbf24';
+                if (rotActive) {
+                    g.save();
+                    g.setLineDash([4, 3]);
+                    g.strokeStyle = 'rgba(253, 224, 71, 0.58)';
+                    g.lineWidth = 1.4;
+                    g.beginPath();
+                    g.arc(sp.x, sp.y, ringR + 8, 0, Math.PI * 2);
+                    g.stroke();
+                    g.restore();
+                }
+
+                // Crosshair ticks (N/S/E/W)
+                const tickIn = ringR + 2;
+                const tickOut = ringR + 7;
+                for (let pass = 0; pass < 2; pass++) {
+                    g.strokeStyle = pass === 0 ? 'rgba(9, 13, 22, 0.92)' : col;
+                    g.lineWidth = pass === 0 ? 4.2 : 1.9;
+                    g.beginPath();
+                    g.arc(sp.x, sp.y, ringR, 0, Math.PI * 2);
+                    g.moveTo(sp.x - tickOut, sp.y); g.lineTo(sp.x - tickIn, sp.y);
+                    g.moveTo(sp.x + tickIn, sp.y); g.lineTo(sp.x + tickOut, sp.y);
+                    g.moveTo(sp.x, sp.y - tickOut); g.lineTo(sp.x, sp.y - tickIn);
+                    g.moveTo(sp.x, sp.y + tickIn); g.lineTo(sp.x, sp.y + tickOut);
+                    g.stroke();
+                }
+
+                // Exact voxel center dot
+                g.beginPath();
+                g.arc(sp.x, sp.y, 4.1, 0, Math.PI * 2);
+                g.fillStyle = 'rgba(9, 13, 22, 0.94)';
+                g.fill();
+                g.beginPath();
+                g.arc(sp.x, sp.y, 2.5, 0, Math.PI * 2);
+                g.fillStyle = col;
+                g.fill();
+
+                // Compact PIN tag offset slightly top-right
+                if (sp.x >= -10 && sp.x <= basis.width + 10 && sp.y >= -10 && sp.y <= basis.height + 10) {
+                    const tagW = 28;
+                    const tagH = 14;
+                    const tx = Math.max(4, Math.min(basis.width - tagW - 4, Math.round(sp.x + 12)));
+                    const ty = Math.max(4, Math.min(basis.height - tagH - 4, Math.round(sp.y - 24)));
+                    g.fillStyle = 'rgba(11, 15, 25, 0.88)';
+                    g.strokeStyle = col;
+                    g.lineWidth = 1.1;
+                    g.beginPath();
+                    if (typeof g.roundRect === 'function') g.roundRect(tx, ty, tagW, tagH, 3);
+                    else g.rect(tx, ty, tagW, tagH);
+                    g.fill();
+                    g.stroke();
+                    g.font = '700 8.5px ui-monospace, SFMono-Regular, Consolas, monospace';
+                    g.fillStyle = col;
+                    g.fillText('PIN', tx + tagW * 0.5, ty + tagH * 0.5 + 0.5);
+                    g.font = '700 10.5px ui-monospace, SFMono-Regular, Consolas, monospace';
+                }
+            }
+        }
+
+        // Layer 2: Live hover reticle while picking a voxel anchor
+        if (showHover) {
+            const hp = renderer.projectWorld(pinHover.worldPos);
+            if (hp && Number.isFinite(hp.x) && Number.isFinite(hp.y)) {
+                g.save();
+                g.strokeStyle = 'rgba(9, 13, 22, 0.9)';
+                g.lineWidth = 3.8;
+                g.beginPath();
+                g.arc(hp.x, hp.y, 8, 0, Math.PI * 2);
+                g.stroke();
+                g.setLineDash([3, 2.5]);
+                g.strokeStyle = '#00ffaa';
+                g.lineWidth = 1.8;
+                g.beginPath();
+                g.arc(hp.x, hp.y, 8, 0, Math.PI * 2);
+                g.stroke();
+                g.setLineDash([]);
+                g.beginPath();
+                g.arc(hp.x, hp.y, 3.6, 0, Math.PI * 2);
+                g.fillStyle = 'rgba(9, 13, 22, 0.92)';
+                g.fill();
+                g.beginPath();
+                g.arc(hp.x, hp.y, 2.2, 0, Math.PI * 2);
+                g.fillStyle = '#00ffaa';
+                g.fill();
+                g.restore();
+            }
+        }
+
+        if (!geom) return;
+        const { origin, axes } = geom;
 
         const activeKind = gizmoDrag ? gizmoDrag.kind : (gizmoHover ? gizmoHover.kind : null);
         const activeAxis = gizmoDrag ? gizmoDrag.axis : (gizmoHover ? gizmoHover.axis : -2);
@@ -5908,26 +6171,125 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
             g.fill();
         }
     };
+    const syncStageHint = () => {
+        if (!stageHintEl) return;
+        if (pickingPin) {
+            stageHintEl.textContent = t('hva_ws_pin_pick_hint');
+        } else if (isFrameDynamic(currentFrame)) {
+            stageHintEl.textContent = t('tt_hva_ws_dynamic_frame');
+        } else if (anchorPinned && gizmoMode === 'rotate') {
+            stageHintEl.textContent = t('hva_ws_pin_rotate_hint');
+        } else {
+            stageHintEl.textContent = gizmoMode === 'orbit' ? t('vxl_stage_hint') : t('hva_ws_gizmo_hint');
+        }
+    };
+    const syncAnchorUi = () => {
+        const canPick = Boolean(isPaired && !isReadOnlyArchive && sectionCount > 0);
+        const canPin = Boolean(!isReadOnlyArchive && sectionCount > 0);
+        [pinPickBarBtn, pinPickPanelBtn].forEach((btn) => {
+            if (!btn) return;
+            btn.disabled = !canPick;
+            btn.classList.toggle('is-picking', pickingPin);
+            btn.classList.toggle('is-pinned', anchorPinned && !pickingPin);
+            btn.classList.toggle('active', pickingPin || anchorPinned);
+        });
+        [pinClearBarBtn, pinClearPanelBtn].forEach((btn) => {
+            if (!btn) return;
+            btn.hidden = !anchorPinned;
+            btn.disabled = !canPin;
+        });
+        if (pinOriginBtn) pinOriginBtn.disabled = !canPin;
+        if (pinBadgeEl) pinBadgeEl.hidden = !anchorPinned;
+        if (anchorGroupEl) anchorGroupEl.classList.toggle('is-pinned', anchorPinned);
+        if (pinMetaEl) {
+            if (anchorPinned && anchorPickMeta) {
+                pinMetaEl.textContent = t('hva_ws_pin_voxel_meta', {
+                    sec: anchorPickMeta.secName,
+                    x: anchorPickMeta.x,
+                    y: anchorPickMeta.y,
+                    z: anchorPickMeta.z
+                });
+                pinMetaEl.hidden = false;
+            } else if (anchorPinned) {
+                pinMetaEl.textContent = t('hva_ws_pin_custom_meta');
+                pinMetaEl.hidden = false;
+            } else {
+                pinMetaEl.hidden = true;
+                pinMetaEl.textContent = '';
+            }
+        }
+        const activeEl = document.activeElement;
+        const ancHva = getActiveAnchorHva(selSec);
+        for (let i = 0; i < 3; i++) {
+            const inp = q(`[data-hvaws-pivot="${i}"]`);
+            if (inp && inp !== activeEl) {
+                inp.value = ancHva ? _vxlvHwsFmt(ancHva[i], 4) : '0';
+            }
+        }
+        if (stageEl) stageEl.classList.toggle('is-picking-pin', pickingPin);
+        syncStageHint();
+        drawViewportGizmo();
+    };
+    const setPickingPin = (next) => {
+        const want = Boolean(next) && isPaired && !isReadOnlyArchive && sectionCount > 0;
+        if (pickingPin === want) return;
+        pickingPin = want;
+        pinHover = null;
+        pendingPinPick = null;
+        if (pinPickRaf !== null) {
+            cancelAnimationFrame(pinPickRaf);
+            pinPickRaf = null;
+        }
+        if (pinPickPress) {
+            try { stageEl.releasePointerCapture(pinPickPress.pointerId); } catch (_) {}
+            pinPickPress = null;
+        }
+        if (pickingPin) {
+            stopPlayback(false);
+            gizmoHover = null;
+        } else if (!gizmoDrag && gizmoBadgeEl) {
+            gizmoBadgeEl.hidden = true;
+        }
+        if (stageEl) stageEl.style.cursor = '';
+        syncAnchorUi();
+    };
+    const setPinnedAnchor = (baseWorldPt, pickMeta = null) => {
+        if (!Array.isArray(baseWorldPt) || baseWorldPt.length < 3) return;
+        anchorWorld = [
+            Number(baseWorldPt[0]) || 0,
+            Number(baseWorldPt[1]) || 0,
+            Number(baseWorldPt[2]) || 0
+        ];
+        anchorPinned = true;
+        anchorPickMeta = pickMeta ? { ...pickMeta } : null;
+        syncAnchorUi();
+    };
+    const clearPinnedAnchor = (notify = false) => {
+        if (pickingPin) setPickingPin(false);
+        if (!anchorPinned && !anchorWorld) return;
+        anchorPinned = false;
+        anchorWorld = null;
+        anchorPickMeta = null;
+        syncAnchorUi();
+        if (notify) showNotification(t('hva_ws_pin_cleared_toast'), 'info', 2000);
+    };
     const syncGizmoModeUi = () => {
         mountEl.querySelectorAll('[data-hvaws-gizmo-mode]').forEach((btn) => {
             const m = btn.getAttribute('data-hvaws-gizmo-mode');
             btn.classList.toggle('active', m === gizmoMode);
             btn.disabled = isReadOnlyArchive && m !== 'orbit';
         });
-        if (stageHintEl) {
-            stageHintEl.textContent = isFrameDynamic(currentFrame)
-                ? t('tt_hva_ws_dynamic_frame')
-                : (gizmoMode === 'orbit' ? t('vxl_stage_hint') : t('hva_ws_gizmo_hint'));
-        }
         if (gizmoMode === 'orbit') {
             gizmoHover = null;
-            stageEl.style.cursor = '';
+            if (!pickingPin) stageEl.style.cursor = '';
         }
+        syncStageHint();
         drawViewportGizmo();
     };
     const setGizmoMode = (next) => {
         if (next !== 'orbit' && next !== 'move' && next !== 'rotate') return;
         if (isReadOnlyArchive && next !== 'orbit') return;
+        if (pickingPin) setPickingPin(false);
         gizmoMode = next;
         syncGizmoModeUi();
     };
@@ -5971,7 +6333,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         else targetRenderer.updateOrphanHvaMatrices(numFrames, frames);
     };
 
-    const renderer = _vxlvCreateResilientRenderer(canvasEl, {
+    renderer = _vxlvCreateResilientRenderer(canvasEl, {
         ...prefs,
         showAxes: initialShowAxes,
         defaultCellWidthPx: hvaIsTsNormals ? 48 : 60
@@ -6151,11 +6513,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         if (pasteBtn) pasteBtn.disabled = curDyn || !poseClip || sectionCount === 0;
         const resetPoseBtn = q('[data-hvaws-act="reset-pose"]');
         if (resetPoseBtn) resetPoseBtn.disabled = curDyn || sectionCount === 0;
-        if (stageHintEl) {
-            stageHintEl.textContent = curDyn
-                ? t('tt_hva_ws_dynamic_frame')
-                : (gizmoMode === 'orbit' ? t('vxl_stage_hint') : t('hva_ws_gizmo_hint'));
-        }
+        syncStageHint();
     };
 
     const syncInspector = () => {
@@ -6167,9 +6525,13 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         const disabled = !m || isFrameDynamic(currentFrame);
         inspectorEl.querySelectorAll('input, select, button').forEach((el) => {
             if (el.hasAttribute('data-hvaws-tab') || el.hasAttribute('data-hvaws-collapse')) return;
-            if (el.matches('[data-hvaws-pos-step], [data-hvaws-rot-step], [data-hvaws-all], [data-hvaws-pivot], [data-hvaws-act="copy-matrix"], [data-hvaws-act="copy-tsv"]')) return;
+            if (el.matches('[data-hvaws-pos-step], [data-hvaws-rot-step], [data-hvaws-all], [data-hvaws-pivot], [data-hvaws-pin-pick-panel], [data-hvaws-pin-origin], [data-hvaws-pin-clear-panel], [data-hvaws-act="copy-matrix"], [data-hvaws-act="copy-tsv"]')) return;
             el.disabled = disabled;
         });
+        const ancHva = getActiveAnchorHva(selSec);
+        for (let i = 0; i < 3; i++) {
+            setField(q(`[data-hvaws-pivot="${i}"]`), ancHva ? _vxlvHwsFmt(ancHva[i], 4) : '0');
+        }
         if (!m) return;
         const pose = _vxlvHwsPose(m);
         for (let i = 0; i < 3; i++) {
@@ -6430,8 +6792,12 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     };
 
     const rotateBy = (key, rDelta) => {
-        const p = pivot.slice();
-        mutateSection(key, (m) => _vxlvHwsApplyRotation(m, rDelta, p));
+        const anchorHva = getActiveAnchorHva(selSec);
+        if (anchorHva) {
+            mutateSection(key, (m) => _vxlvHwsApplyRotationAroundAnchor(m, rDelta, anchorHva));
+        } else {
+            mutateSection(key, (m) => _vxlvHwsApplyRotation(m, rDelta, [0, 0, 0]));
+        }
     };
 
     const setEuler = (axis, deg) => {
@@ -6481,7 +6847,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
             if (numFrames >= _VXLV_HWS_MAX_FRAMES) return;
             edit('', () => {
                 const next = act === 'insert' && frames[cur + 1]
-                    ? _vxlvHwsBlendFrames(frames[cur], frames[cur + 1], 0.5)
+                    ? _vxlvHwsBlendFrames(frames[cur], frames[cur + 1], 0.5, anchorPinned ? (s) => getActiveAnchorHva(s) : null)
                     : _vxlvHwsCloneFrame(frames[cur]);
                 frames.splice(cur + 1, 0, next.map(_vxlvHwsCloneMatrix));
                 frameLinks.splice(cur + 1, 0, null);
@@ -6522,7 +6888,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         }
     };
 
-    const applyInsertInterpolation = (fromIdx, toIdx, insertCount, allSections) => {
+    const applyInsertInterpolation = (fromIdx, toIdx, insertCount, allSections, anchorWorldSnap = null) => {
         const count = Math.floor(Number(insertCount) || 0);
         if (fromIdx === toIdx || count < 1 || numFrames + count > _VXLV_HWS_MAX_FRAMES) return false;
         const a = Math.min(fromIdx, toIdx);
@@ -6535,7 +6901,11 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
             const links = [];
             for (let k = 1; k <= count; k++) {
                 created.push(_vxlvHwsCloneFrame(frames[a]));
-                links.push(allSections ? { all: true, secs: null } : { all: false, secs: [selSec] });
+                links.push({
+                    all: !!allSections,
+                    secs: allSections ? null : [selSec],
+                    anchorWorld: Array.isArray(anchorWorldSnap) ? anchorWorldSnap.slice(0, 3) : null
+                });
             }
             frames.splice(a + 1, 0, ...created);
             frameLinks.splice(a + 1, 0, ...links);
@@ -6545,7 +6915,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         });
     };
 
-    const applyInterpolation = (fromIdx, toIdx, allSections) => {
+    const applyInterpolation = (fromIdx, toIdx, allSections, anchorWorldSnap = null) => {
         const a = Math.min(fromIdx, toIdx);
         const b = Math.max(fromIdx, toIdx);
         if (b - a < 2) return false;
@@ -6553,7 +6923,11 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
             frameLinks[a] = null;
             frameLinks[b] = null;
             for (let f = a + 1; f < b; f++) {
-                frameLinks[f] = allSections ? { all: true, secs: null } : { all: false, secs: [selSec] };
+                frameLinks[f] = {
+                    all: !!allSections,
+                    secs: allSections ? null : [selSec],
+                    anchorWorld: Array.isArray(anchorWorldSnap) ? anchorWorldSnap.slice(0, 3) : null
+                };
             }
             recomputeDynamicFrames();
             return true;
@@ -6615,6 +6989,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
                 <span class="hva-ws-counter" data-hvaws-interp-preview></span>
             </label>
             <label class="hva-ws-sec-actions" style="cursor:pointer;"><input type="checkbox" data-hvaws-interp-all checked><span>${escapeHtml(t('hva_ws_interp_scope_all'))}</span></label>
+            ${(anchorPinned && anchorWorld) ? `<label class="hva-ws-sec-actions hva-ws-interp-anchor-opt" style="cursor:pointer;"><input type="checkbox" data-hvaws-interp-anchor checked><span>${escapeHtml(t('hva_ws_interp_use_pin'))}</span></label>` : ''}
             <div class="hva-ws-sec-actions">
                 <button type="button" class="media-btn btn-accent" data-hvaws-interp-apply>${escapeHtml(t('hva_ws_interp_apply'))}</button>
                 <button type="button" class="media-btn" data-hvaws-interp-close>${escapeHtml(t('dlg_btn_close'))}</button>
@@ -6627,6 +7002,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         const countInp = interpPopEl.querySelector('[data-hvaws-interp-count]');
         const previewEl = interpPopEl.querySelector('[data-hvaws-interp-preview]');
         const allChk = interpPopEl.querySelector('[data-hvaws-interp-all]');
+        const anchorChk = interpPopEl.querySelector('[data-hvaws-interp-anchor]');
         const applyBtn = interpPopEl.querySelector('[data-hvaws-interp-apply]');
         const syncApply = () => {
             const mode = modeSel.value;
@@ -6648,9 +7024,10 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         countInp.addEventListener('input', syncApply);
         syncApply();
         applyBtn.addEventListener('click', () => {
+            const usePinWorld = (anchorChk && anchorChk.checked && anchorPinned && anchorWorld) ? anchorWorld.slice() : null;
             const ok = modeSel.value === 'insert'
-                ? applyInsertInterpolation(Number(fromSel.value), Number(toSel.value), Number(countInp.value), allChk.checked)
-                : applyInterpolation(Number(fromSel.value), Number(toSel.value), allChk.checked);
+                ? applyInsertInterpolation(Number(fromSel.value), Number(toSel.value), Number(countInp.value), allChk.checked, usePinWorld)
+                : applyInterpolation(Number(fromSel.value), Number(toSel.value), allChk.checked, usePinWorld);
             if (ok) closeInterpPopover();
         });
         interpPopEl.querySelector('[data-hvaws-interp-close]').addEventListener('click', closeInterpPopover);
@@ -6754,6 +7131,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         isPlaying = false;
         hvaTurretSpinDegPerSec = 0;
         if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+        if (pinPickRaf !== null) { cancelAnimationFrame(pinPickRaf); pinPickRaf = null; }
         closeInterpPopover();
         if (interpPopEl && interpPopEl.parentNode) interpPopEl.parentNode.removeChild(interpPopEl);
         interpPopEl = null;
@@ -6796,14 +7174,53 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     mountEl.querySelectorAll('[data-hvaws-gizmo-mode]').forEach((btn) => {
         btn.addEventListener('click', () => setGizmoMode(btn.getAttribute('data-hvaws-gizmo-mode')));
     });
+    const togglePinPickMode = () => {
+        if (!isPaired || isReadOnlyArchive || sectionCount <= 0) return;
+        setPickingPin(!pickingPin);
+    };
+    if (pinPickBarBtn) pinPickBarBtn.addEventListener('click', togglePinPickMode);
+    if (pinPickPanelBtn) pinPickPanelBtn.addEventListener('click', togglePinPickMode);
+    if (pinClearBarBtn) pinClearBarBtn.addEventListener('click', () => clearPinnedAnchor(true));
+    if (pinClearPanelBtn) pinClearPanelBtn.addEventListener('click', () => clearPinnedAnchor(true));
+    if (pinOriginBtn) {
+        pinOriginBtn.addEventListener('click', () => {
+            const m = currentMatrix();
+            if (!m || isReadOnlyArchive) return;
+            if (pickingPin) setPickingPin(false);
+            const sc = getSectionTranslationScale(selSec);
+            setPinnedAnchor([m[3] * sc, m[7] * sc, m[11] * sc], null);
+            if (gizmoMode === 'orbit') setGizmoMode('rotate');
+            showNotification(t('hva_ws_pin_origin_toast'), 'info', 2200);
+        });
+    }
     const localStagePt = (ev) => {
         const rect = stageEl.getBoundingClientRect();
         return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
     };
+    stageEl.addEventListener('dblclick', (ev) => {
+        if (!pickingPin) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+    }, true);
     stageEl.addEventListener('pointerdown', (ev) => {
-        if (ev.button !== 0 || saving || isReadOnlyArchive || gizmoMode === 'orbit' || isFrameDynamic(currentFrame)) return;
         if (ev.target && ev.target.closest && ev.target.closest('button, select, input, .hva-ws-gizmo-bar, .vxl-stage-zoom-btns')) return;
         const pt = localStagePt(ev);
+        if (pickingPin && ev.button === 0 && !ev.shiftKey && !saving && !isReadOnlyArchive) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            if (rootEl && typeof rootEl.focus === 'function') rootEl.focus({ preventScroll: true });
+            pinPickPress = {
+                pointerId: ev.pointerId,
+                startX: pt.x,
+                startY: pt.y,
+                lastX: pt.x,
+                lastY: pt.y,
+                dragged: false
+            };
+            try { stageEl.setPointerCapture(ev.pointerId); } catch (_) {}
+            return;
+        }
+        if (ev.button !== 0 || saving || isReadOnlyArchive || gizmoMode === 'orbit' || isFrameDynamic(currentFrame)) return;
         const hit = hitTestGizmo(pt.x, pt.y);
         if (!hit) return;
         ev.preventDefault();
@@ -6835,7 +7252,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
             startFrames: _vxlvHwsCloneFrames(frames),
             targets: frameIndices(),
             secIdx: selSec,
-            dragPivot: pivot.slice(),
+            dragAnchorHva: getActiveAnchorHva(selSec),
             rotSign,
             lastPtrAngle: startPtrAngle,
             accumPtrAngle: 0,
@@ -6849,6 +7266,54 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     }, true);
     stageEl.addEventListener('pointermove', (ev) => {
         const pt = localStagePt(ev);
+        if (pinPickPress && ev.pointerId === pinPickPress.pointerId) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            const d = pinPickPress;
+            const dx = pt.x - d.lastX;
+            const dy = pt.y - d.lastY;
+            if (!d.dragged && Math.hypot(pt.x - d.startX, pt.y - d.startY) >= 5) {
+                d.dragged = true;
+                pinHover = null;
+                if (gizmoBadgeEl) gizmoBadgeEl.hidden = true;
+                stageEl.style.cursor = 'grabbing';
+            }
+            d.lastX = pt.x;
+            d.lastY = pt.y;
+            if (d.dragged && renderer) {
+                renderer.orbitBy(-dx * 0.65, dy * 0.55);
+            }
+            return;
+        }
+        if (pickingPin && !gizmoDrag && ev.buttons === 0) {
+            if (ev.target && ev.target.closest && ev.target.closest('button, select, input, .hva-ws-gizmo-bar, .vxl-stage-zoom-btns')) {
+                if (pinHover) {
+                    pinHover = null;
+                    if (gizmoBadgeEl) gizmoBadgeEl.hidden = true;
+                    drawViewportGizmo();
+                }
+                return;
+            }
+            pendingPinPick = { x: pt.x, y: pt.y };
+            if (pinPickRaf === null) {
+                pinPickRaf = requestAnimationFrame(() => {
+                    pinPickRaf = null;
+                    if (!pickingPin || !pendingPinPick || !renderer || isStale()) return;
+                    const p = pendingPinPick;
+                    pendingPinPick = null;
+                    const hit = renderer.pickAtCssCoord(p.x, p.y);
+                    if (hit && hit.worldPos) {
+                        pinHover = { ...hit, lx: p.x, ly: p.y };
+                        positionGizmoBadge(p.x, p.y, `${hit.secName} · (${hit.x}, ${hit.y}, ${hit.z})`);
+                    } else {
+                        pinHover = null;
+                        if (gizmoBadgeEl) gizmoBadgeEl.hidden = true;
+                    }
+                    drawViewportGizmo();
+                });
+            }
+            return;
+        }
         if (gizmoDrag && ev.pointerId === gizmoDrag.pointerId) {
             ev.preventDefault();
             ev.stopImmediatePropagation();
@@ -6906,7 +7371,9 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
                 const rad = deg * (Math.PI / 180);
                 d.appliedRad = rad;
                 const rDelta = _gizmoAxisRot3(d.axis, rad);
-                applyFn = (m) => _vxlvHwsApplyRotation(m, rDelta, d.dragPivot);
+                applyFn = d.dragAnchorHva
+                    ? (m) => _vxlvHwsApplyRotationAroundAnchor(m, rDelta, d.dragAnchorHva)
+                    : (m) => _vxlvHwsApplyRotation(m, rDelta, [0, 0, 0]);
                 badgeText = `${_gizmoAxisDefs[d.axis].label} ${deg >= 0 ? '+' : ''}${deg.toFixed(1)}°`;
             }
             if (applyFn) {
@@ -6946,6 +7413,39 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         }
     }, true);
     const finishGizmoDrag = (ev) => {
+        if (pinPickPress && ev.pointerId === pinPickPress.pointerId) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            const d = pinPickPress;
+            pinPickPress = null;
+            stageEl.style.cursor = '';
+            try { stageEl.releasePointerCapture(d.pointerId); } catch (_) {}
+            if (!d.dragged && pickingPin && renderer) {
+                const pt = localStagePt(ev);
+                const hit = renderer.pickAtCssCoord(pt.x, pt.y);
+                if (hit && hit.worldPos) {
+                    const baseWorld = typeof renderer.worldToPartBaseWorld === 'function'
+                        ? renderer.worldToPartBaseWorld(hit.worldPos, pairedPartIndex)
+                        : hit.worldPos.slice();
+                    setPinnedAnchor(baseWorld, {
+                        x: hit.x,
+                        y: hit.y,
+                        z: hit.z,
+                        secName: hit.secName,
+                        partName: hit.partName
+                    });
+                    setPickingPin(false);
+                    if (gizmoMode === 'orbit') setGizmoMode('rotate');
+                    showNotification(t('hva_ws_pin_set_toast', {
+                        sec: hit.secName,
+                        x: hit.x,
+                        y: hit.y,
+                        z: hit.z
+                    }), 'success', 2600);
+                }
+            }
+            return;
+        }
         if (!gizmoDrag || ev.pointerId !== gizmoDrag.pointerId) return;
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -6971,9 +7471,20 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     };
     stageEl.addEventListener('pointerup', finishGizmoDrag, true);
     stageEl.addEventListener('pointercancel', (ev) => {
+        if (pinPickPress && ev.pointerId === pinPickPress.pointerId) {
+            try { stageEl.releasePointerCapture(pinPickPress.pointerId); } catch (_) {}
+            pinPickPress = null;
+            stageEl.style.cursor = '';
+            return;
+        }
         if (gizmoDrag && ev.pointerId === gizmoDrag.pointerId) cancelGizmoDrag();
     }, true);
     stageEl.addEventListener('pointerleave', () => {
+        if (pickingPin && pinHover) {
+            pinHover = null;
+            if (!gizmoDrag && gizmoBadgeEl) gizmoBadgeEl.hidden = true;
+            drawViewportGizmo();
+        }
         if (!gizmoDrag && gizmoHover) {
             gizmoHover = null;
             stageEl.style.cursor = '';
@@ -7309,9 +7820,11 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         else if (cellIdx !== null) setCell(Number(cellIdx), _vxlvHwsParseNumber(el.value));
         else if (pivAxis !== null) {
             const v = _vxlvHwsParseNumber(el.value);
-            pivot[Number(pivAxis)] = Number.isFinite(v) ? v : 0;
-            el.value = _vxlvHwsFmt(pivot[Number(pivAxis)], 4);
-            drawViewportGizmo();
+            const cur = getActiveAnchorHva(selSec) || [0, 0, 0];
+            cur[Number(pivAxis)] = Number.isFinite(v) ? v : 0;
+            const sc = getSectionTranslationScale(selSec);
+            setPinnedAnchor([cur[0] * sc, cur[1] * sc, cur[2] * sc], null);
+            el.value = _vxlvHwsFmt(cur[Number(pivAxis)], 4);
         }
     });
     inspectorEl.addEventListener('input', (ev) => {
@@ -7383,16 +7896,28 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
         const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : '';
         const inText = tag === 'SELECT' || (tag === 'INPUT' && ev.target.type !== 'range' && ev.target.type !== 'checkbox');
         const key = String(ev.key || '').toLowerCase();
-        if (key === 'escape' && gizmoDrag) {
-            ev.preventDefault();
-            cancelGizmoDrag();
-            return;
+        if (key === 'escape') {
+            if (gizmoDrag) {
+                ev.preventDefault();
+                cancelGizmoDrag();
+                return;
+            }
+            if (pickingPin) {
+                ev.preventDefault();
+                setPickingPin(false);
+                return;
+            }
         }
         if (!(ev.ctrlKey || ev.metaKey)) {
             if (!inText && !ev.altKey) {
                 if (key === 'q') { ev.preventDefault(); setGizmoMode('orbit'); }
                 else if (key === 'w') { ev.preventDefault(); setGizmoMode('move'); }
                 else if (key === 'e') { ev.preventDefault(); setGizmoMode('rotate'); }
+                else if (key === 'p') {
+                    ev.preventDefault();
+                    if (ev.shiftKey) clearPinnedAnchor(true);
+                    else togglePinPickMode();
+                }
             }
             return;
         }
@@ -7412,6 +7937,7 @@ async function _vxlvMountHvaInspectorAsync(pane, entry, mountEl, target, overrid
     renderSectionList();
     renderTimeline();
     syncAllUi();
+    syncAnchorUi();
     refreshTooltips(mountEl);
     syncGizmoModeUi();
     renderer.render();

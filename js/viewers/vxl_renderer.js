@@ -2857,8 +2857,32 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
         const colorIdx = fd[faceByteOffset + 4];
         const normalIdx = fd[faceByteOffset + 5];
         const ao = fd[faceByteOffset + 6];
-        const sec = pd.info.sections && pd.info.sections[secIdx];
+        const baseSec = pd.info.sections && pd.info.sections[secIdx];
+        const sec = (pd.sectionOverrides && pd.sectionOverrides[secIdx]) || baseSec;
         const rgb = paletteRgb8[colorIdx] || [0, 0, 0];
+        let localCenter = null;
+        let worldPos = null;
+        if (sec && Array.isArray(sec.minBounds) && Array.isArray(sec.boundScale)) {
+            const mb = sec.minBounds;
+            const bs = sec.boundScale;
+            const lx = mb[0] + (x + 0.5) * bs[0];
+            const ly = mb[1] + (y + 0.5) * bs[1];
+            const lz = mb[2] + (z + 0.5) * bs[2];
+            localCenter = [lx, ly, lz];
+            const turretYawRad = (st.turretYawDeg * Math.PI) / 180;
+            const barrelPitchRad = (st.barrelPitchDeg * Math.PI) / 180;
+            const turretPivot = computeTurretPivot();
+            const turretOffsetWorld = resolveTurretOffsetWorld();
+            const m = _vxlrResolvePartSectionMatrix(
+                pd.info, sec, st.frameFloat, st.interpolateHva,
+                turretYawRad, barrelPitchRad, turretPivot, turretOffsetWorld
+            );
+            worldPos = [
+                m[0] * lx + m[1] * ly + m[2] * lz + m[3],
+                m[4] * lx + m[5] * ly + m[6] * lz + m[7],
+                m[8] * lx + m[9] * ly + m[10] * lz + m[11]
+            ];
+        }
         return {
             partIdx,
             partName: pd.info.name || '',
@@ -2869,6 +2893,8 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
             colorIdx,
             normalIdx,
             ao,
+            localCenter,
+            worldPos,
             rgb: [rgb[0], rgb[1], rgb[2]],
             hex: _vxlrRgbToHex(rgb)
         };
@@ -3348,6 +3374,52 @@ export function createVxlRenderer(canvas, initialOpts = {}) {
             const { w, h, dpr } = ensureCanvasResolution();
             const cam = _vxlrBuildCameraMatrices(st, w, h);
             return projectWithCam(cam, pt, Math.max(1, w / dpr), Math.max(1, h / dpr));
+        },
+        worldToPartBaseWorld(worldPt, partIndex = 0) {
+            if (!Array.isArray(worldPt) || worldPt.length < 3) return null;
+            const q = [Number(worldPt[0]) || 0, Number(worldPt[1]) || 0, Number(worldPt[2]) || 0];
+            const pd = partsData[partIndex];
+            if (!pd || !pd.info) return q;
+            const role = String(pd.info.role || '').toLowerCase();
+            if (role !== 'turret' && role !== 'barrel') return q;
+            const turretOffsetWorld = resolveTurretOffsetWorld();
+            if (Number.isFinite(turretOffsetWorld) && Math.abs(turretOffsetWorld) > 1e-6) {
+                q[0] -= turretOffsetWorld;
+            }
+            const turretYawRad = (st.turretYawDeg * Math.PI) / 180;
+            if (Math.abs(turretYawRad) > 1e-5) {
+                const pv = computeTurretPivot();
+                const dx = q[0] - pv[0];
+                const dy = q[1] - pv[1];
+                const c = Math.cos(-turretYawRad);
+                const s = Math.sin(-turretYawRad);
+                q[0] = pv[0] + dx * c - dy * s;
+                q[1] = pv[1] + dx * s + dy * c;
+            }
+            return q;
+        },
+        partBaseWorldToWorld(basePt, partIndex = 0) {
+            if (!Array.isArray(basePt) || basePt.length < 3) return null;
+            const q = [Number(basePt[0]) || 0, Number(basePt[1]) || 0, Number(basePt[2]) || 0];
+            const pd = partsData[partIndex];
+            if (!pd || !pd.info) return q;
+            const role = String(pd.info.role || '').toLowerCase();
+            if (role !== 'turret' && role !== 'barrel') return q;
+            const turretYawRad = (st.turretYawDeg * Math.PI) / 180;
+            if (Math.abs(turretYawRad) > 1e-5) {
+                const pv = computeTurretPivot();
+                const dx = q[0] - pv[0];
+                const dy = q[1] - pv[1];
+                const c = Math.cos(turretYawRad);
+                const s = Math.sin(turretYawRad);
+                q[0] = pv[0] + dx * c - dy * s;
+                q[1] = pv[1] + dx * s + dy * c;
+            }
+            const turretOffsetWorld = resolveTurretOffsetWorld();
+            if (Number.isFinite(turretOffsetWorld) && Math.abs(turretOffsetWorld) > 1e-6) {
+                q[0] += turretOffsetWorld;
+            }
+            return q;
         },
         setSectionMetaPreview(partIndex, secIndex, patch, silent = false) {
             const pd = partsData[partIndex];

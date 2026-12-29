@@ -81,7 +81,7 @@ import {
 
 const _SHPV_BG_MODES = ['checker', 'dark', 'black', 'blue', 'magenta'];
 const _SHPV_ZOOM_MIN_PCT = 25;
-const _SHPV_ZOOM_MAX_PCT = 800;
+const _SHPV_ZOOM_MAX_PCT = 1600;
 const _SHPV_ZOOM_STEP_PCT = 25;
 const _SHPV_CONVERTIBLE_IMAGE_EXTS = new Set([
     'png', 'pcx', 'bmp', 'tga', 'dds', 'jpg', 'jpeg', 'webp', 'gif', 'cps'
@@ -173,7 +173,7 @@ function _shpvHydrateUiPrefsFromState() {
     const zNum = Number(zRaw);
     _shpvUiPrefs.zoom = zRaw === 'fit'
         ? 'fit'
-        : (Number.isFinite(zNum) && zNum >= 0.25 && zNum <= 8 ? Math.round(zNum * 100) / 100 : 'fit');
+        : (Number.isFinite(zNum) && zNum >= _SHPV_ZOOM_MIN_PCT / 100 && zNum <= _SHPV_ZOOM_MAX_PCT / 100 ? Math.round(zNum * 100) / 100 : 'fit');
     _shpvUiPrefs.bgMode = _SHPV_BG_MODES.includes(p.shpBgMode) ? p.shpBgMode : 'checker';
     _shpvUiPrefs.transparentZero = !!p.shpTransparentZero;
     _shpvUiPrefs.showBbox = !!p.shpShowBbox;
@@ -2885,10 +2885,10 @@ async function _shpvMountInspectorAsync(pane, entry, mountEl, target, opts, rec)
 
         let scale = 1;
         if (_shpvUiPrefs.zoom === 'fit') {
-            const availPhysW = Math.max(64, Math.floor(((stageEl.clientWidth || 260) - 24) * dpr));
-            const availPhysH = Math.max(64, Math.floor(((stageEl.clientHeight || 200) - 24) * dpr));
+            const availPhysW = Math.max(32, Math.floor(((stageEl.clientWidth || 260) - 24) * dpr));
+            const availPhysH = Math.max(32, Math.floor(((stageEl.clientHeight || 200) - 24) * dpr));
             const fitScale = Math.min(availPhysW / w, availPhysH / h);
-            scale = fitScale >= 1 ? Math.max(1, Math.min(8, Math.floor(fitScale))) : Math.max(0.1, fitScale);
+            scale = Math.max(0.1, Math.min(_SHPV_ZOOM_MAX_PCT / 100, fitScale));
         } else {
             scale = Math.max(_SHPV_ZOOM_MIN_PCT / 100, Math.min(_SHPV_ZOOM_MAX_PCT / 100, Number(_shpvUiPrefs.zoom) || 1));
         }

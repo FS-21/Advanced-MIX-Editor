@@ -109,7 +109,7 @@ const _TMPV_VALID_MODES = new Set(_TMPV_VIEW_MODES.map((m) => m.id));
 const _TMPV_GRID_STYLES = Object.freeze(['none', 'light', 'dark']);
 const _TMPV_BG_MODES = Object.freeze(['checker', 'dark', 'black', 'blue', 'magenta']);
 const _TMPV_ZOOM_MIN_PCT = 25;
-const _TMPV_ZOOM_MAX_PCT = 800;
+const _TMPV_ZOOM_MAX_PCT = 1600;
 const _TMPV_ZOOM_STEP_PCT = 25;
 const _TMPV_ZPRE_CELL_IDS = Object.freeze([21, 22]);
 const _TMPV_ZPRE_EXTRA_IDS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
@@ -441,7 +441,7 @@ function _tmpvReadPrefs() {
     const zNum = Number(zRaw);
     const zoom = zRaw === 'fit'
         ? 'fit'
-        : (Number.isFinite(zNum) && zNum >= 0.25 && zNum <= 8 ? Math.round(zNum * 100) / 100 : 'fit');
+        : (Number.isFinite(zNum) && zNum >= _TMPV_ZOOM_MIN_PCT / 100 && zNum <= _TMPV_ZOOM_MAX_PCT / 100 ? Math.round(zNum * 100) / 100 : 'fit');
     const bgMode = _TMPV_BG_MODES.includes(p.tmpBgMode) ? p.tmpBgMode : 'checker';
     const rawGrid = String(p.tmpGridStyle || '').toLowerCase();
     const gridStyle = _TMPV_GRID_STYLES.includes(rawGrid)
@@ -1930,7 +1930,7 @@ function _tmpvComputeDisplaySize(surface, srcW, srcH, zoom) {
         const availPhysW = stage ? Math.max(48, Math.floor((stage.clientWidth - 24) * dpr)) : Math.round(280 * dpr);
         const availPhysH = stage ? Math.max(48, Math.floor((stage.clientHeight - 24) * dpr)) : Math.round(240 * dpr);
         const ratio = Math.min(availPhysW / srcW, availPhysH / srcH);
-        const scale = ratio >= 1 ? Math.min(8, Math.max(1, Math.floor(ratio))) : Math.max(0.1, ratio);
+        const scale = Math.max(0.1, Math.min(_TMPV_ZOOM_MAX_PCT / 100, ratio));
         const physW = Math.max(1, Math.round(srcW * scale));
         const physH = Math.max(1, Math.round(srcH * scale));
         return {

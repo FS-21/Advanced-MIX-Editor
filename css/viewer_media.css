@@ -141,6 +141,7 @@
     position: relative;
     width: 100%;
     flex: 1 1 auto;
+    height: 280px;
     min-height: 220px;
     max-height: none;
     overflow: auto;

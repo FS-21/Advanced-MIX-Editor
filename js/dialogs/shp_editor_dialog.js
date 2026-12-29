@@ -1096,7 +1096,7 @@ export async function openShpEditorDialog({
             const availPhysW = Math.max(80, Math.floor(((stageEl.clientWidth || 420) - 44) * dpr));
             const availPhysH = Math.max(80, Math.floor(((stageEl.clientHeight || 360) - 44) * dpr));
             const f = Math.min(availPhysW / w, availPhysH / h);
-            scale = f >= 1 ? Math.max(1, Math.min(8, Math.floor(f))) : Math.max(0.1, f);
+            scale = Math.max(0.1, Math.min(16, f));
         } else {
             scale = Math.max(1, Math.min(8, Number(zoom) || 1));
         }

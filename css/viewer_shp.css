@@ -169,6 +169,7 @@
     position: relative;
     width: 100%;
     flex: 1 1 auto;
+    height: 280px;
     min-height: 200px;
     max-height: none;
     resize: vertical;
@@ -787,6 +788,7 @@
 
     .shp-viewer-stage {
         flex: 1 1 auto;
+        height: auto;
         min-height: 280px;
         max-height: none;
         resize: none;

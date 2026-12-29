@@ -4404,7 +4404,18 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
             value: diffZoomPct,
             showFit: true,
             onChange: (pct) => { diffZoomPct = pct; drawTri(); },
-            onFit: () => { diffZoomPct = 1000; diffZoomCtrl.setZoom(1000, true); drawTri(); }
+            onFit: () => {
+                const stEl = triWrap.querySelector('.fnt-diff-canvas-stage');
+                const dpr = getDevicePixelRatio();
+                const availW = Math.max(60, Math.floor(((stEl ? stEl.clientWidth : 160) - 20) * dpr));
+                const availH = Math.max(60, Math.floor(((stEl ? stEl.clientHeight : 140) - 20) * dpr));
+                const sw = Math.max(1, tri.width || 8);
+                const sh = Math.max(1, tri.height || 12);
+                const fit = Math.max(100, Math.min(2000, Math.floor(Math.min(availW / sw, availH / sh)) * 100));
+                diffZoomPct = fit;
+                diffZoomCtrl.setZoom(fit, true);
+                drawTri();
+            }
         });
         const zHost = triWrap.querySelector('[data-fnt-diff-zoom-host]');
         if (zHost) zHost.appendChild(diffZoomCtrl.el);

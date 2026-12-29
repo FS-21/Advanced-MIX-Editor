@@ -78,7 +78,7 @@ const _MAPV_VALID_MODES = new Set(['embedded', 'terrain']);
 const _MAPV_ENGINES = Object.freeze(['auto', 'ts', 'fs', 'ra2', 'yr']);
 const _MAPV_RESOLUTIONS = Object.freeze([1024, 2048, 4096, 8192, 0]);
 const _MAPV_ZOOM_MIN_PCT = 25;
-const _MAPV_ZOOM_MAX_PCT = 400;
+const _MAPV_ZOOM_MAX_PCT = 800;
 const _MAPV_ZOOM_STEP_PCT = 25;
 const _MAPV_BG_MODES = Object.freeze(['black', 'dark', 'checker', 'blue', 'magenta']);
 const _MAPV_BROWSE_VALUE = '__browse__';
@@ -650,7 +650,7 @@ function _mapvComputeDisplaySize(surface, srcW, srcH, zoom) {
         const availPhysW = stage ? Math.max(64, Math.floor((stage.clientWidth - 20) * dpr)) : Math.round(320 * dpr);
         const availPhysH = stage ? Math.max(64, Math.floor((stage.clientHeight - 20) * dpr)) : Math.round(260 * dpr);
         const ratio = Math.min(availPhysW / srcW, availPhysH / srcH);
-        const scale = Math.max(0.05, Math.min(4, ratio));
+        const scale = Math.max(0.05, Math.min(_MAPV_ZOOM_MAX_PCT / 100, ratio));
         const physW = Math.max(1, Math.round(srcW * scale));
         const physH = Math.max(1, Math.round(srcH * scale));
         return {

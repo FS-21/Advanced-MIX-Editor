@@ -560,6 +560,7 @@ export function createZoomStepper(opts = {}) {
     };
 
     let currentPct = clampPct(opts.value ?? 100);
+    let displayPct = currentPct;
     let currentFit = false;
 
     const el = document.createElement('div');
@@ -627,7 +628,7 @@ export function createZoomStepper(opts = {}) {
         const ratio = Math.min(1, Math.max(0, (currentPct - min) / (max - min)));
         barEl.style.width = `${(ratio * 100).toFixed(1)}%`;
         rangeEl.value = String(currentPct);
-        labelEl.textContent = currentFit ? `${t('zoom_fit')} (${currentPct}%)` : `${currentPct}%`;
+        labelEl.textContent = currentFit ? `${t('zoom_fit')} (${displayPct}%)` : `${currentPct}%`;
         if (fitBtn) {
             fitBtn.classList.toggle('active', currentFit);
         }
@@ -637,6 +638,7 @@ export function createZoomStepper(opts = {}) {
     const emitPct = (nextPct) => {
         const clamped = clampPct(nextPct);
         currentPct = clamped;
+        displayPct = clamped;
         currentFit = false;
         renderUi();
         if (onChange) onChange(clamped);
@@ -684,6 +686,10 @@ export function createZoomStepper(opts = {}) {
         el,
         setZoom(pct, isFit = false) {
             currentPct = clampPct(pct);
+            const rawNum = Number(pct);
+            displayPct = isFit && Number.isFinite(rawNum)
+                ? Math.max(1, Math.round(rawNum))
+                : currentPct;
             currentFit = !!isFit;
             renderUi();
         },

@@ -36,6 +36,7 @@ import {
     refreshTooltips,
     toggleInspectorDrawer,
     hideAllPopups,
+    setupAutoRepeat,
     createZoomStepper,
     getDevicePixelRatio,
     snapElementToPixel,
@@ -3562,7 +3563,104 @@ function _tmpvShowDestDialog({ title, okLabel, defaultDestLocation, partnerLocat
     });
 }
 
-function _tmpvApplyMutationResult(ctx, res, { selectSlots = null, refreshThumbs = true } = {}) {
+function _tmpvRemapSelection(ctx, oldToNew) {
+    if (!ctx || !(oldToNew instanceof Map) || oldToNew.size === 0) return;
+    const nextKeys = new Set();
+    ctx.selectedKeys.forEach((key) => {
+        const parsed = _tmpvParsePartKey(key);
+        if (!parsed) return;
+        const mapped = oldToNew.has(parsed.slot) ? oldToNew.get(parsed.slot) : parsed.slot;
+        nextKeys.add(_tmpvPartKey(mapped, parsed.part));
+    });
+    ctx.selectedKeys = nextKeys;
+    if (ctx.selectedSlot !== null && ctx.selectedSlot !== undefined && oldToNew.has(ctx.selectedSlot)) {
+        ctx.selectedSlot = oldToNew.get(ctx.selectedSlot);
+    }
+    if (ctx.anchorKey) {
+        const ap = _tmpvParsePartKey(ctx.anchorKey);
+        if (ap) {
+            const mapped = oldToNew.has(ap.slot) ? oldToNew.get(ap.slot) : ap.slot;
+            ctx.anchorKey = _tmpvPartKey(mapped, ap.part);
+        }
+    }
+}
+
+function _tmpvBuildStepReorder(ctx, dir) {
+    const total = Array.isArray(ctx && ctx.info && ctx.info.tiles) ? ctx.info.tiles.length : 0;
+    const present = _tmpvPresentSlots(ctx);
+    const selSlots = _tmpvSelectedSlots(ctx);
+    if (total <= 1 || present.length <= 1 || selSlots.length === 0) return null;
+    const selSet = new Set(selSlots);
+    const curAtOcc = present.slice();
+    let moved = false;
+    if (dir < 0) {
+        for (let k = 1; k < curAtOcc.length; k++) {
+            if (selSet.has(curAtOcc[k]) && !selSet.has(curAtOcc[k - 1])) {
+                const tmp = curAtOcc[k - 1];
+                curAtOcc[k - 1] = curAtOcc[k];
+                curAtOcc[k] = tmp;
+                moved = true;
+            }
+        }
+    } else {
+        for (let k = curAtOcc.length - 2; k >= 0; k--) {
+            if (selSet.has(curAtOcc[k]) && !selSet.has(curAtOcc[k + 1])) {
+                const tmp = curAtOcc[k + 1];
+                curAtOcc[k + 1] = curAtOcc[k];
+                curAtOcc[k] = tmp;
+                moved = true;
+            }
+        }
+    }
+    if (!moved) return null;
+    const order = Array.from({ length: total }, (_, i) => i);
+    for (let k = 0; k < present.length; k++) {
+        order[present[k]] = curAtOcc[k];
+    }
+    const oldToNew = new Map();
+    for (let dst = 0; dst < order.length; dst++) {
+        oldToNew.set(order[dst], dst);
+    }
+    return { order, oldToNew };
+}
+
+function _tmpvBuildDropReorder(ctx, draggedSlots, targetSlot, insertAfter) {
+    const total = Array.isArray(ctx && ctx.info && ctx.info.tiles) ? ctx.info.tiles.length : 0;
+    const present = _tmpvPresentSlots(ctx);
+    if (total <= 1 || present.length <= 1 || !Array.isArray(draggedSlots) || draggedSlots.length === 0) return null;
+    const dragSet = new Set(draggedSlots);
+    if (dragSet.has(targetSlot)) return null;
+    const dragged = present.filter((s) => dragSet.has(s));
+    const remaining = present.filter((s) => !dragSet.has(s));
+    if (dragged.length === 0 || remaining.length === 0) return null;
+    const targetPos = remaining.indexOf(targetSlot);
+    if (targetPos < 0) return null;
+    const insertPos = insertAfter ? targetPos + 1 : targetPos;
+    const curAtOcc = [
+        ...remaining.slice(0, insertPos),
+        ...dragged,
+        ...remaining.slice(insertPos)
+    ];
+    let changed = false;
+    for (let k = 0; k < present.length; k++) {
+        if (curAtOcc[k] !== present[k]) {
+            changed = true;
+            break;
+        }
+    }
+    if (!changed) return null;
+    const order = Array.from({ length: total }, (_, i) => i);
+    for (let k = 0; k < present.length; k++) {
+        order[present[k]] = curAtOcc[k];
+    }
+    const oldToNew = new Map();
+    for (let dst = 0; dst < order.length; dst++) {
+        oldToNew.set(order[dst], dst);
+    }
+    return { order, oldToNew };
+}
+
+function _tmpvApplyMutationResult(ctx, res, { selectSlots = null, remapSelectionMap = null, refreshThumbs = true } = {}) {
     if (!ctx || !res) return;
     if (res.canvasWidth != null) ctx.info.canvasWidth = Number(res.canvasWidth) || 0;
     if (res.canvasHeight != null) ctx.info.canvasHeight = Number(res.canvasHeight) || 0;
@@ -3600,7 +3698,9 @@ function _tmpvApplyMutationResult(ctx, res, { selectSlots = null, refreshThumbs 
     ctx.pickCacheKey = '';
     if (ctx.depthAudit) ctx.depthAudit.cacheKey = '';
 
-    if (Array.isArray(selectSlots) && selectSlots.length > 0) {
+    if (remapSelectionMap instanceof Map && remapSelectionMap.size > 0) {
+        _tmpvRemapSelection(ctx, remapSelectionMap);
+    } else if (Array.isArray(selectSlots) && selectSlots.length > 0) {
         _tmpvAddSlotsToSelection(ctx, selectSlots);
     }
     _tmpvPruneSelection(ctx);
@@ -3612,7 +3712,7 @@ function _tmpvApplyMutationResult(ctx, res, { selectSlots = null, refreshThumbs 
     }
 }
 
-async function _tmpvRunStructureOp(ctx, op, { afterSelect = null, refreshThumbs = true } = {}) {
+async function _tmpvRunStructureOp(ctx, op, { afterSelect = null, remapSelectionMap = null, refreshThumbs = true } = {}) {
     if (!ctx || ctx.disposed || !ctx.sessionId || _tmpvIsReadOnly(ctx) || ctx.mutating || ctx.saving) return null;
     const beforePresent = new Set(_tmpvPresentSlots(ctx));
     ctx.mutating = true;
@@ -3628,7 +3728,7 @@ async function _tmpvRunStructureOp(ctx, op, { afterSelect = null, refreshThumbs 
         } else if (Array.isArray(afterSelect)) {
             nextSel = afterSelect;
         }
-        _tmpvApplyMutationResult(ctx, res, { selectSlots: nextSel, refreshThumbs });
+        _tmpvApplyMutationResult(ctx, res, { selectSlots: nextSel, remapSelectionMap, refreshThumbs });
         return res;
     } catch (err) {
         if (!ctx.disposed) {
@@ -6322,7 +6422,7 @@ function _tmpvBuildSurfaceHtml(ctx) {
     `;
 
     const moveToolBtnHtml = isClassic ? '' : `
-        <button type="button" class="tmpv-toggle-btn tmpv-btn-icon" data-tmpv-move-tool data-tooltip="${escapeHtml(t('tt_tmpv_tool_move'))}" aria-label="${escapeHtml(t('tmpv_tool_move'))}">${ICONS.move || 'M'}</button>
+        <button type="button" class="tmpv-toggle-btn" data-tmpv-move-tool data-tooltip="${escapeHtml(t('tt_tmpv_tool_move'))}" aria-label="${escapeHtml(t('tmpv_tool_move'))}">${ICONS.move || ''}<span>${escapeHtml(t('tmpv_tool_move'))}</span></button>
     `;
 
     const headerHtml = `
@@ -6514,14 +6614,13 @@ function _tmpvBuildSurfaceHtml(ctx) {
 
     const editorHtml = isClassic ? '' : `
         <div class="tmpv-editor" data-tmpv-editor-box>
-            <div class="tmpv-editor-header" data-tmpv-ed-hdr role="button" tabindex="0">
+            <div class="tmpv-editor-header is-static">
                 <span class="tmpv-strip-toggle">
-                    <span data-tmpv-ed-chev>${ctx.editorOpen ? '▾' : '▸'}</span>
                     <span>${escapeHtml(t('tmpv_editor_title'))}</span>
                 </span>
                 <span class="tmpv-badge" data-tmpv-ed-slot hidden></span>
             </div>
-            <div class="tmpv-editor-body" data-tmpv-ed-body${ctx.editorOpen ? '' : ' hidden'}>
+            <div class="tmpv-editor-body" data-tmpv-ed-body>
                 <div class="tmpv-eye-idle" data-tmpv-ed-empty hidden>${escapeHtml(t('tmpv_editor_none'))}</div>
                 <div data-tmpv-ed-form>
                     <div class="tmpv-form-grid">
@@ -6530,19 +6629,35 @@ function _tmpvBuildSurfaceHtml(ctx) {
                             <div class="tmpv-pos-grid">
                                 <label class="tmpv-field">
                                     <span class="tmpv-label">${escapeHtml(t('tmpv_field_pos_x'))}</span>
-                                    <input type="number" class="tmpv-input" data-tmpv-in-x step="1">
+                                    <div class="ame-num-stepper">
+                                        <button type="button" class="ame-step-btn is-minus" data-tmpv-pos-step="x:-1" tabindex="-1" aria-label="Decrease">−</button>
+                                        <input type="number" class="tmpv-input" data-tmpv-in-x data-no-stepper step="1">
+                                        <button type="button" class="ame-step-btn is-plus" data-tmpv-pos-step="x:1" tabindex="-1" aria-label="Increase">+</button>
+                                    </div>
                                 </label>
                                 <label class="tmpv-field">
                                     <span class="tmpv-label">${escapeHtml(t('tmpv_field_pos_y'))}</span>
-                                    <input type="number" class="tmpv-input" data-tmpv-in-y step="1">
+                                    <div class="ame-num-stepper">
+                                        <button type="button" class="ame-step-btn is-minus" data-tmpv-pos-step="y:-1" tabindex="-1" aria-label="Decrease">−</button>
+                                        <input type="number" class="tmpv-input" data-tmpv-in-y data-no-stepper step="1">
+                                        <button type="button" class="ame-step-btn is-plus" data-tmpv-pos-step="y:1" tabindex="-1" aria-label="Increase">+</button>
+                                    </div>
                                 </label>
                                 <label class="tmpv-field">
                                     <span class="tmpv-label">${escapeHtml(t('tmpv_field_pos_ex'))}</span>
-                                    <input type="number" class="tmpv-input" data-tmpv-in-ex step="1">
+                                    <div class="ame-num-stepper">
+                                        <button type="button" class="ame-step-btn is-minus" data-tmpv-pos-step="ex:-1" tabindex="-1" aria-label="Decrease">−</button>
+                                        <input type="number" class="tmpv-input" data-tmpv-in-ex data-no-stepper step="1">
+                                        <button type="button" class="ame-step-btn is-plus" data-tmpv-pos-step="ex:1" tabindex="-1" aria-label="Increase">+</button>
+                                    </div>
                                 </label>
                                 <label class="tmpv-field">
                                     <span class="tmpv-label">${escapeHtml(t('tmpv_field_pos_ey'))}</span>
-                                    <input type="number" class="tmpv-input" data-tmpv-in-ey step="1">
+                                    <div class="ame-num-stepper">
+                                        <button type="button" class="ame-step-btn is-minus" data-tmpv-pos-step="ey:-1" tabindex="-1" aria-label="Decrease">−</button>
+                                        <input type="number" class="tmpv-input" data-tmpv-in-ey data-no-stepper step="1">
+                                        <button type="button" class="ame-step-btn is-plus" data-tmpv-pos-step="ey:1" tabindex="-1" aria-label="Increase">+</button>
+                                    </div>
                                 </label>
                             </div>
                         </div>
@@ -6730,8 +6845,6 @@ function _tmpvQuerySurfaceDom(container) {
         newExtraBtn: container.querySelector('[data-tmpv-new-extra]'),
         bondBtn: container.querySelector('[data-tmpv-bond]'),
         tileList: container.querySelector('[data-tmpv-tile-list]'),
-        edHdr: container.querySelector('[data-tmpv-ed-hdr]'),
-        edChev: container.querySelector('[data-tmpv-ed-chev]'),
         edSlot: container.querySelector('[data-tmpv-ed-slot]'),
         edBody: container.querySelector('[data-tmpv-ed-body]'),
         edEmpty: container.querySelector('[data-tmpv-ed-empty]'),
@@ -6740,6 +6853,7 @@ function _tmpvQuerySurfaceDom(container) {
         inY: container.querySelector('[data-tmpv-in-y]'),
         inEX: container.querySelector('[data-tmpv-in-ex]'),
         inEY: container.querySelector('[data-tmpv-in-ey]'),
+        posStepBtns: Array.from(container.querySelectorAll('[data-tmpv-pos-step]')),
         inHeight: container.querySelector('[data-tmpv-in-height]'),
         inLand: container.querySelector('[data-tmpv-in-land]'),
         rampTrigger: container.querySelector('[data-tmpv-ramp-trigger]'),
@@ -6852,6 +6966,7 @@ function _tmpvRefreshAllPaletteUi(ctx) {
 
 function _tmpvSyncTileListSelectionClasses(listEl, ctx) {
     if (!listEl) return;
+    const ro = _tmpvIsReadOnly(ctx);
     const rows = listEl.querySelectorAll('.tmpv-tile-row[data-tmpv-slot]');
     for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
@@ -6860,6 +6975,9 @@ function _tmpvSyncTileListSelectionClasses(listEl, ctx) {
         const isSel = _tmpvIsRowSelected(ctx, slot, part);
         const isAct = ctx.selectedSlot === slot && (ctx.bondSelection || ctx.activePart === part);
         const isHov = ctx.hoveredSlot === slot;
+        const canDrag = !ro && !ctx.saving && (part === 'base' || (!ctx.bondSelection && part === 'extra'));
+        row.draggable = canDrag;
+        row.classList.toggle('is-draggable', canDrag);
         row.classList.toggle('is-selected', isSel);
         row.classList.toggle('is-active', isAct);
         row.classList.toggle('is-hovered', isHov);
@@ -6956,7 +7074,23 @@ function _tmpvRenderTileList(surface, ctx) {
 
     const ro = _tmpvIsReadOnly(ctx);
     const presentSlots = _tmpvPresentSlots(ctx);
-    const actIdx = selSlots.length === 1 ? presentSlots.indexOf(selSlots[0]) : -1;
+    const selSet = new Set(selSlots);
+    let canMoveUp = false;
+    let canMoveDown = false;
+    if (selSlots.length > 0 && presentSlots.length > 1) {
+        for (let k = 1; k < presentSlots.length; k++) {
+            if (selSet.has(presentSlots[k]) && !selSet.has(presentSlots[k - 1])) {
+                canMoveUp = true;
+                break;
+            }
+        }
+        for (let k = 0; k < presentSlots.length - 1; k++) {
+            if (selSet.has(presentSlots[k]) && !selSet.has(presentSlots[k + 1])) {
+                canMoveDown = true;
+                break;
+            }
+        }
+    }
     const anySelHasExtra = selSlots.some((s) => {
         const tile = _tmpvFindTile(ctx, s);
         return Boolean(tile && tile.hasExtra);
@@ -6968,8 +7102,8 @@ function _tmpvRenderTileList(surface, ctx) {
         else if (act === 'duplicate') btn.disabled = ro || ctx.saving || selSlots.length === 0;
         else if (act === 'delete') btn.disabled = ro || ctx.saving || selSlots.length === 0;
         else if (act === 'clear-extra') btn.disabled = ro || ctx.saving || !anySelHasExtra;
-        else if (act === 'move-up') btn.disabled = ro || ctx.saving || actIdx <= 0;
-        else if (act === 'move-down') btn.disabled = ro || ctx.saving || actIdx < 0 || actIdx >= presentSlots.length - 1;
+        else if (act === 'move-up') btn.disabled = ro || ctx.saving || !canMoveUp;
+        else if (act === 'move-down') btn.disabled = ro || ctx.saving || !canMoveDown;
     }
     if (d.bondBtn) {
         d.bondBtn.classList.toggle('is-active', Boolean(ctx.bondSelection));
@@ -7136,26 +7270,44 @@ function _tmpvRefreshEditorForm(surface, ctx) {
     if (!hasValid) return;
 
     const canEditPos = !ro && !ctx.saving && Boolean(singleTile && singleTile.present);
+    const canStepBasePos = !ro && !ctx.saving && selSlots.length > 0;
     const canEditExtraPos = canEditPos && Boolean(singleTile && singleTile.hasExtra);
+    const canStepExtraPos = !ro && !ctx.saving && hasExtraTiles;
+    const syncStepperWrap = (inp, stepDisabled) => {
+        const wrap = inp && inp.closest ? inp.closest('.ame-num-stepper') : null;
+        if (wrap) wrap.classList.toggle('is-disabled', Boolean(stepDisabled));
+    };
     if (d.inX && document.activeElement !== d.inX) {
         d.inX.value = singleTile ? String(Number(singleTile.x) || 0) : '';
         d.inX.placeholder = singleTile ? '' : '—';
         d.inX.disabled = !canEditPos;
     }
+    syncStepperWrap(d.inX, !canStepBasePos);
     if (d.inY && document.activeElement !== d.inY) {
         d.inY.value = singleTile ? String(Number(singleTile.y) || 0) : '';
         d.inY.placeholder = singleTile ? '' : '—';
         d.inY.disabled = !canEditPos;
     }
+    syncStepperWrap(d.inY, !canStepBasePos);
     if (d.inEX && document.activeElement !== d.inEX) {
         d.inEX.value = (singleTile && singleTile.hasExtra) ? String(Number(singleTile.extraX) || 0) : '';
         d.inEX.placeholder = '—';
         d.inEX.disabled = !canEditExtraPos;
     }
+    syncStepperWrap(d.inEX, !canStepExtraPos);
     if (d.inEY && document.activeElement !== d.inEY) {
         d.inEY.value = (singleTile && singleTile.hasExtra) ? String(Number(singleTile.extraY) || 0) : '';
         d.inEY.placeholder = '—';
         d.inEY.disabled = !canEditExtraPos;
+    }
+    syncStepperWrap(d.inEY, !canStepExtraPos);
+    if (Array.isArray(d.posStepBtns)) {
+        for (let i = 0; i < d.posStepBtns.length; i++) {
+            const btn = d.posStepBtns[i];
+            const spec = btn.getAttribute('data-tmpv-pos-step') || '';
+            const isExtraStep = spec.startsWith('ex:') || spec.startsWith('ey:');
+            btn.disabled = isExtraStep ? !canStepExtraPos : !canStepBasePos;
+        }
     }
 
     const uHeight = _tmpvUniformProp(targetTiles, (tile) => _tmpvClampByte(tile.height));
@@ -7345,8 +7497,6 @@ function _tmpvRefreshSurfaceChrome(surface, ctx) {
 
     if (d.stripBody) d.stripBody.hidden = !ctx.stripOpen;
     if (d.stripChev) d.stripChev.textContent = ctx.stripOpen ? '▾' : '▸';
-    if (d.edBody) d.edBody.hidden = !ctx.editorOpen;
-    if (d.edChev) d.edChev.textContent = ctx.editorOpen ? '▾' : '▸';
 
     _tmpvRefreshPaletteUiOnSurface(surface, ctx);
     _tmpvRenderTileList(surface, ctx);
@@ -7825,15 +7975,11 @@ async function _tmpvRunListAction(ctx, action) {
         await _tmpvRunStructureOp(ctx, { kind: 'clearExtra', slots: withExtra }, {
             refreshThumbs: true
         });
-    } else if ((action === 'move-up' || action === 'move-down') && selSlots.length === 1) {
-        const present = _tmpvPresentSlots(ctx);
-        const curSlot = selSlots[0];
-        const idx = present.indexOf(curSlot);
-        const nextIdx = action === 'move-up' ? idx - 1 : idx + 1;
-        if (idx < 0 || nextIdx < 0 || nextIdx >= present.length) return;
-        const targetSlot = present[nextIdx];
-        await _tmpvRunStructureOp(ctx, { kind: 'reorderTile', fromSlot: curSlot, toSlot: targetSlot }, {
-            afterSelect: [targetSlot],
+    } else if ((action === 'move-up' || action === 'move-down') && selSlots.length > 0) {
+        const plan = _tmpvBuildStepReorder(ctx, action === 'move-up' ? -1 : 1);
+        if (!plan) return;
+        await _tmpvRunStructureOp(ctx, { kind: 'reorderTiles', order: plan.order }, {
+            remapSelectionMap: plan.oldToNew,
             refreshThumbs: true
         });
     }
@@ -8571,13 +8717,172 @@ function _tmpvMountSurface(ctx, container, mode) {
                 _tmpvBuildToolsMenuItems(ctx, surface, { x: e.clientX, y: e.clientY }, { zDataOnly: clickedZThumb })
             );
         });
+
+        let listDrag = null;
+        const clearListDropClasses = () => {
+            d.tileList.querySelectorAll('.is-drag-over-above, .is-drag-over-below, .is-implant-target').forEach((el) => {
+                el.classList.remove('is-drag-over-above', 'is-drag-over-below', 'is-implant-target');
+            });
+        };
+        const clearAllListDragState = () => {
+            listDrag = null;
+            clearListDropClasses();
+            d.tileList.querySelectorAll('.is-dragging').forEach((el) => el.classList.remove('is-dragging'));
+        };
+
+        d.tileList.addEventListener('dragstart', (e) => {
+            if (_tmpvIsReadOnly(ctx) || ctx.saving || ctx.mutating) {
+                e.preventDefault();
+                return;
+            }
+            const row = e.target && e.target.closest ? e.target.closest('.tmpv-tile-row[data-tmpv-slot]') : null;
+            if (!row) {
+                e.preventDefault();
+                return;
+            }
+            const slot = Number(row.getAttribute('data-tmpv-slot'));
+            const part = row.getAttribute('data-tmpv-part') === 'extra' ? 'extra' : 'base';
+            if (!Number.isFinite(slot) || slot < 0 || (part === 'extra' && ctx.bondSelection)) {
+                e.preventDefault();
+                return;
+            }
+            if (part === 'extra') {
+                if (!_tmpvIsRowSelected(ctx, slot, 'extra')) {
+                    _tmpvApplySelectionClick(ctx, slot, 'extra', { ctrl: false, shift: false });
+                }
+                listDrag = { kind: 'extra', fromSlot: slot };
+                row.classList.add('is-dragging');
+            } else {
+                if (!_tmpvIsRowSelected(ctx, slot, 'base')) {
+                    _tmpvApplySelectionClick(ctx, slot, 'base', { ctrl: false, shift: false });
+                }
+                const slots = _tmpvSelectedSlots(ctx);
+                if (slots.length === 0) {
+                    e.preventDefault();
+                    return;
+                }
+                listDrag = { kind: 'base', slots };
+                const dragSet = new Set(slots);
+                d.tileList.querySelectorAll('.tmpv-tile-row[data-tmpv-slot]').forEach((el) => {
+                    if (dragSet.has(Number(el.getAttribute('data-tmpv-slot')))) {
+                        el.classList.add('is-dragging');
+                    }
+                });
+            }
+            if (e.dataTransfer) {
+                e.dataTransfer.effectAllowed = 'move';
+                try {
+                    e.dataTransfer.setData('text/plain', `${listDrag.kind}:${slot}`);
+                } catch (_) {}
+            }
+        });
+
+        d.tileList.addEventListener('dragover', (e) => {
+            if (!listDrag || _tmpvIsReadOnly(ctx)) return;
+            const rawRow = e.target && e.target.closest ? e.target.closest('.tmpv-tile-row[data-tmpv-slot]') : null;
+            clearListDropClasses();
+            if (!rawRow) return;
+            const slot = Number(rawRow.getAttribute('data-tmpv-slot'));
+            const part = rawRow.getAttribute('data-tmpv-part') === 'extra' ? 'extra' : 'base';
+            if (!Number.isFinite(slot) || slot < 0) return;
+
+            if (listDrag.kind === 'extra') {
+                const tile = _tmpvFindTile(ctx, slot);
+                if (part === 'base' && slot !== listDrag.fromSlot && tile && tile.present && !tile.hasExtra) {
+                    e.preventDefault();
+                    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                    rawRow.classList.add('is-implant-target');
+                }
+                return;
+            }
+
+            if (listDrag.slots.includes(slot)) return;
+            const targetRow = part === 'base'
+                ? rawRow
+                : (d.tileList.querySelector(`.tmpv-tile-row[data-tmpv-slot="${slot}"][data-tmpv-part="base"]`) || rawRow);
+            const rect = targetRow.getBoundingClientRect();
+            const insertAfter = part === 'extra' || (e.clientY > rect.top + rect.height * 0.5);
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+            targetRow.classList.add(insertAfter ? 'is-drag-over-below' : 'is-drag-over-above');
+        });
+
+        d.tileList.addEventListener('dragleave', (e) => {
+            if (!listDrag) return;
+            if (!e.relatedTarget || !d.tileList.contains(e.relatedTarget)) {
+                clearListDropClasses();
+            }
+        });
+
+        d.tileList.addEventListener('drop', (e) => {
+            if (!listDrag || _tmpvIsReadOnly(ctx)) return;
+            const dragSnapshot = listDrag;
+            const rawRow = e.target && e.target.closest ? e.target.closest('.tmpv-tile-row[data-tmpv-slot]') : null;
+            clearAllListDragState();
+            if (!rawRow) return;
+            const targetSlot = Number(rawRow.getAttribute('data-tmpv-slot'));
+            const part = rawRow.getAttribute('data-tmpv-part') === 'extra' ? 'extra' : 'base';
+            if (!Number.isFinite(targetSlot) || targetSlot < 0) return;
+
+            if (dragSnapshot.kind === 'extra') {
+                const tile = _tmpvFindTile(ctx, targetSlot);
+                if (part === 'base' && targetSlot !== dragSnapshot.fromSlot && tile && tile.present && !tile.hasExtra) {
+                    e.preventDefault();
+                    _tmpvRunStructureOp(ctx, {
+                        kind: 'implantExtra',
+                        fromSlot: dragSnapshot.fromSlot,
+                        toSlot: targetSlot
+                    }, {
+                        afterSelect: [targetSlot],
+                        refreshThumbs: true
+                    });
+                }
+                return;
+            }
+
+            if (dragSnapshot.slots.includes(targetSlot)) return;
+            const targetRow = part === 'base'
+                ? rawRow
+                : (d.tileList.querySelector(`.tmpv-tile-row[data-tmpv-slot="${targetSlot}"][data-tmpv-part="base"]`) || rawRow);
+            const rect = targetRow.getBoundingClientRect();
+            const insertAfter = part === 'extra' || (e.clientY > rect.top + rect.height * 0.5);
+            const plan = _tmpvBuildDropReorder(ctx, dragSnapshot.slots, targetSlot, insertAfter);
+            if (!plan) return;
+            e.preventDefault();
+            _tmpvRunStructureOp(ctx, { kind: 'reorderTiles', order: plan.order }, {
+                remapSelectionMap: plan.oldToNew,
+                refreshThumbs: true
+            });
+        });
+
+        d.tileList.addEventListener('dragend', clearAllListDragState);
     }
 
-    // Collapsible batch property editor & position bindings
-    bindCollapsible(d.edHdr, () => {
-        ctx.editorOpen = !ctx.editorOpen;
-        _tmpvRefreshAllChrome(ctx);
-    });
+    // Batch property editor & Bond/multi-select position bindings
+    const applyBasePosDelta = (dx, dy) => {
+        if ((dx === 0 && dy === 0) || _tmpvIsReadOnly(ctx)) return;
+        const targets = _tmpvSelectedSlots(ctx)
+            .map((slot) => {
+                const tile = _tmpvFindTile(ctx, slot);
+                if (!tile || !tile.present) return null;
+                return { slot, part: (ctx.bondSelection && tile.hasExtra) ? 'both' : 'base' };
+            })
+            .filter(Boolean);
+        if (targets.length === 0) return;
+        _tmpvRunStructureOp(ctx, { kind: 'moveTiles', targets, dx, dy }, { refreshThumbs: false });
+    };
+
+    const applyExtraPosDelta = (dx, dy) => {
+        if ((dx === 0 && dy === 0) || _tmpvIsReadOnly(ctx)) return;
+        const targets = _tmpvSelectedSlots(ctx)
+            .filter((s) => {
+                const tile = _tmpvFindTile(ctx, s);
+                return Boolean(tile && tile.present && tile.hasExtra);
+            })
+            .map((slot) => ({ slot, part: 'extra' }));
+        if (targets.length === 0) return;
+        _tmpvRunStructureOp(ctx, { kind: 'moveTiles', targets, dx, dy }, { refreshThumbs: false });
+    };
 
     const bindPosInput = (inputEl, fieldKey) => {
         if (!inputEl) return;
@@ -8585,8 +8890,19 @@ function _tmpvMountSurface(ctx, container, mode) {
             const selSlots = _tmpvSelectedSlots(ctx);
             if (selSlots.length !== 1 || _tmpvIsReadOnly(ctx)) return;
             const val = _tmpvParseIntField(inputEl.value);
-            if (val === null) {
+            const tile = _tmpvFindTile(ctx, selSlots[0]);
+            if (val === null || !tile || !tile.present) {
                 _tmpvRefreshAllEditorForms(ctx);
+                return;
+            }
+            if ((fieldKey === 'x' || fieldKey === 'y') && ctx.bondSelection && tile.hasExtra) {
+                const dx = fieldKey === 'x' ? val - (Number(tile.x) || 0) : 0;
+                const dy = fieldKey === 'y' ? val - (Number(tile.y) || 0) : 0;
+                if (dx === 0 && dy === 0) {
+                    _tmpvRefreshAllEditorForms(ctx);
+                    return;
+                }
+                applyBasePosDelta(dx, dy);
                 return;
             }
             const op = { kind: 'setTilePos', slot: selSlots[0] };
@@ -8598,6 +8914,24 @@ function _tmpvMountSurface(ctx, container, mode) {
     bindPosInput(d.inY, 'y');
     bindPosInput(d.inEX, 'extraX');
     bindPosInput(d.inEY, 'extraY');
+
+    if (Array.isArray(d.posStepBtns)) {
+        d.posStepBtns.forEach((btn) => {
+            const [axis, rawDir] = String(btn.getAttribute('data-tmpv-pos-step') || '').split(':');
+            const dir = Number(rawDir) || 0;
+            if (!axis || !dir) return;
+            setupAutoRepeat(btn, (ev) => {
+                if (btn.disabled || _tmpvIsReadOnly(ctx)) return;
+                const big = Math.max(1, Math.round((Number(ctx.info && ctx.info.blockWidth) || 60) / 12));
+                const step = (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) ? big : 1;
+                const delta = dir * step;
+                if (axis === 'x') applyBasePosDelta(delta, 0);
+                else if (axis === 'y') applyBasePosDelta(0, delta);
+                else if (axis === 'ex') applyExtraPosDelta(delta, 0);
+                else if (axis === 'ey') applyExtraPosDelta(0, delta);
+            });
+        });
+    }
 
     if (d.inApplyAll) {
         d.inApplyAll.addEventListener('change', () => {
@@ -8784,6 +9118,21 @@ function _tmpvHandleShortcutKeyDown(e, ctx) {
         return;
     }
 
+    if (!e.altKey && !_tmpvIsReadOnly(ctx) && ctx.moveTool && (
+        e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown'
+    )) {
+        const targets = _tmpvBuildSelectedParts(ctx);
+        if (targets.length === 0) return;
+        const bigStep = Math.max(1, Math.round((Number(ctx.info && ctx.info.blockWidth) || 60) / 12));
+        const step = ctrl ? bigStep : (e.shiftKey ? 4 : 1);
+        const dx = e.key === 'ArrowLeft' ? -step : (e.key === 'ArrowRight' ? step : 0);
+        const dy = e.key === 'ArrowUp' ? -step : (e.key === 'ArrowDown' ? step : 0);
+        e.preventDefault();
+        e.stopPropagation();
+        _tmpvRunStructureOp(ctx, { kind: 'moveTiles', targets, dx, dy }, { refreshThumbs: false });
+        return;
+    }
+
     if (ctrl && !e.altKey) {
         if (k === 'z' && !e.shiftKey) {
             e.preventDefault();
@@ -8813,18 +9162,6 @@ function _tmpvHandleShortcutKeyDown(e, ctx) {
             ctx.moveTool = !ctx.moveTool;
             _tmpvRefreshAllChrome(ctx);
             return;
-        }
-        if (!_tmpvIsReadOnly(ctx) && ctx.moveTool && (
-            e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown'
-        )) {
-            const targets = _tmpvBuildSelectedParts(ctx);
-            if (targets.length === 0) return;
-            const step = e.shiftKey ? 4 : 1;
-            const dx = e.key === 'ArrowLeft' ? -step : (e.key === 'ArrowRight' ? step : 0);
-            const dy = e.key === 'ArrowUp' ? -step : (e.key === 'ArrowDown' ? step : 0);
-            e.preventDefault();
-            e.stopPropagation();
-            _tmpvRunStructureOp(ctx, { kind: 'moveTiles', targets, dx, dy }, { refreshThumbs: false });
         }
     }
 }
@@ -8924,7 +9261,6 @@ function _tmpvRenderInspector(pane, entry, mountEl, opts = {}) {
         bgMode: prefs.bgMode,
         zoom: prefs.zoom,
         stripOpen: true,
-        editorOpen: isPip,
         zgenOpen: isPip,
         tableOpen: false,
         zgenMin: 15,

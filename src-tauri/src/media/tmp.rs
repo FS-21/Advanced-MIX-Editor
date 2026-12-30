@@ -212,6 +212,10 @@ pub enum TmpStructureOp {
     #[serde(rename_all = "camelCase")]
     ReorderTile { from_slot: usize, to_slot: usize },
     #[serde(rename_all = "camelCase")]
+    ReorderTiles { order: Vec<usize> },
+    #[serde(rename_all = "camelCase")]
+    ImplantExtra { from_slot: usize, to_slot: usize },
+    #[serde(rename_all = "camelCase")]
     ApplyBatchMeta {
         slots: Vec<usize>,
         #[serde(default)]
@@ -2041,6 +2045,109 @@ pub fn apply_tmp_structure_op(
                 return Ok(false);
             }
             doc.tiles.swap(*from_slot, *to_slot);
+            Ok(true)
+        }
+        TmpStructureOp::ReorderTiles { order } => {
+            let n = doc.tiles.len();
+            if order.len() != n {
+                return Err(AmeError::InvalidPath(format!(
+                    "Reorder permutation length mismatch (got {}, expected {n})",
+                    order.len()
+                )));
+            }
+            let mut seen = vec![false; n];
+            let mut identity = true;
+            for (dst, &src) in order.iter().enumerate() {
+                if src >= n || seen[src] {
+                    return Err(AmeError::InvalidPath(format!(
+                        "Invalid reorder permutation index {src} (total slots: {n})"
+                    )));
+                }
+                seen[src] = true;
+                if src != dst {
+                    identity = false;
+                }
+            }
+            if identity {
+                return Ok(false);
+            }
+            let mut old_tiles = std::mem::take(&mut doc.tiles);
+            let mut next_tiles = Vec::with_capacity(n);
+            for &src in order {
+                next_tiles.push(old_tiles[src].take());
+            }
+            doc.tiles = next_tiles;
+            Ok(true)
+        }
+        TmpStructureOp::ImplantExtra { from_slot, to_slot } => {
+            let n = doc.tiles.len();
+            if *from_slot >= n || *to_slot >= n {
+                return Err(AmeError::InvalidPath(format!(
+                    "Implant slot out of range ({from_slot} -> {to_slot}, total: {n})"
+                )));
+            }
+            if from_slot == to_slot {
+                return Ok(false);
+            }
+            let src_has_extra = doc.tiles[*from_slot]
+                .as_ref()
+                .map_or(false, |t| t.has_extra());
+            if !src_has_extra {
+                return Ok(false);
+            }
+            match doc.tiles[*to_slot].as_ref() {
+                None => {
+                    return Err(AmeError::NotFound(format!(
+                        "Target tile slot {to_slot} is empty"
+                    )));
+                }
+                Some(dst) if dst.has_extra() => {
+                    return Err(AmeError::AlreadyExists(format!(
+                        "Target tile slot {to_slot} already has extra data"
+                    )));
+                }
+                Some(_) => {}
+            }
+            let (ex, ey, ew, eh, epix, ezd) = {
+                let src = doc.tiles[*from_slot].as_mut().expect("checked src");
+                let out = (
+                    src.extra_x,
+                    src.extra_y,
+                    src.extra_width,
+                    src.extra_height,
+                    src.extra_pixels.take(),
+                    src.extra_z_data.take(),
+                );
+                src.flags &= !TMP_FLAG_EXTRA;
+                src.extra_x = 0;
+                src.extra_y = 0;
+                src.extra_width = 0;
+                src.extra_height = 0;
+                out
+            };
+            let dst = doc.tiles[*to_slot].as_mut().expect("checked dst");
+            dst.flags |= TMP_FLAG_EXTRA;
+            dst.extra_x = ex;
+            dst.extra_y = ey;
+            dst.extra_width = ew;
+            dst.extra_height = eh;
+            dst.extra_pixels = epix;
+            let extra_len = (ew.max(0) as usize).saturating_mul(eh.max(0) as usize);
+            if ezd.is_some() {
+                dst.extra_z_data = ezd;
+                if (dst.flags & TMP_FLAG_ZDATA) == 0 {
+                    dst.flags |= TMP_FLAG_ZDATA;
+                }
+                if dst
+                    .z_data
+                    .as_ref()
+                    .map_or(true, |v| v.len() != diamond_len)
+                {
+                    dst.z_data = Some(vec![0u8; diamond_len]);
+                }
+            } else if (dst.flags & TMP_FLAG_ZDATA) != 0 && extra_len > 0 {
+                dst.extra_z_data = Some(vec![0u8; extra_len]);
+            }
             Ok(true)
         }
         TmpStructureOp::ApplyBatchMeta {
@@ -5896,11 +6003,35 @@ mod tests {
         let reparsed = parse_tmp(&encoded).expect("reparse mutated tmp");
         assert_eq!(reparsed, doc);
 
-        // Reorder, ClearExtra, and DeleteTiles.
+        // Reorder, ReorderTiles, ImplantExtra, ClearExtra, and DeleteTiles.
         assert!(
             apply_tmp_structure_op(&mut doc, &TmpStructureOp::ReorderTile { from_slot: 0, to_slot: 1 }, None)
                 .expect("reorder")
         );
+        let n_slots = doc.tiles.len();
+        let mut perm: Vec<usize> = (0..n_slots).collect();
+        perm.swap(0, 1);
+        assert!(
+            apply_tmp_structure_op(&mut doc, &TmpStructureOp::ReorderTiles { order: perm }, None)
+                .expect("reorder tiles")
+        );
+        // Slot 0 now has extra again; implant it into slot 1 (which has no extra).
+        if doc.tiles[0].as_ref().map_or(false, |t| t.has_extra())
+            && doc.tiles[1].as_ref().map_or(false, |t| !t.has_extra())
+        {
+            assert!(
+                apply_tmp_structure_op(
+                    &mut doc,
+                    &TmpStructureOp::ImplantExtra { from_slot: 0, to_slot: 1 },
+                    None,
+                )
+                .expect("implant extra")
+            );
+            assert!(!doc.tiles[0].as_ref().unwrap().has_extra());
+            assert!(doc.tiles[1].as_ref().unwrap().has_extra());
+            let enc2 = encode_tmp(&doc).expect("encode after implant");
+            assert_eq!(parse_tmp(&enc2).expect("reparse after implant"), doc);
+        }
         assert!(
             apply_tmp_structure_op(&mut doc, &TmpStructureOp::ClearExtra { slots: vec![1] }, None)
                 .expect("clear extra")

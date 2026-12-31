@@ -228,16 +228,84 @@ pub fn save_app_config(
         return load_app_config(state);
     }
 
-    let preserve_session =
-        source_label != "main" && crate::commands::windows::explorer_window_count(&app, None) > 1;
+    let live_geom = if !window.is_minimized().unwrap_or(false) {
+        let is_max = window.is_maximized().unwrap_or(false);
+        if is_max {
+            state
+                .get_live_window_geometry(&source_label)
+                .map(|mut g| {
+                    g.maximized = true;
+                    g
+                })
+                .or_else(|| {
+                    let pos = window.outer_position().ok()?;
+                    let sz = window.inner_size().ok()?;
+                    (sz.width > 0 && sz.height > 0).then_some(crate::config::WindowGeometry {
+                        x: pos.x,
+                        y: pos.y,
+                        width: sz.width,
+                        height: sz.height,
+                        maximized: true,
+                    })
+                })
+        } else {
+            match (window.outer_position(), window.inner_size()) {
+                (Ok(pos), Ok(sz)) if sz.width > 0 && sz.height > 0 => {
+                    Some(crate::config::WindowGeometry {
+                        x: pos.x,
+                        y: pos.y,
+                        width: sz.width,
+                        height: sz.height,
+                        maximized: false,
+                    })
+                }
+                _ => state.get_live_window_geometry(&source_label),
+            }
+        }
+    } else {
+        state.get_live_window_geometry(&source_label)
+    };
 
-    if config.window.is_none() {
+    if !config.session.tabs.is_empty() {
+        state.upsert_live_window_session(
+            &source_label,
+            config.session.active_tab_index,
+            config.session.tabs.clone(),
+            live_geom.clone(),
+        );
+    } else if let Some(ref g) = live_geom {
+        state.update_live_window_geometry(&source_label, g.clone());
+    }
+
+    let live_labels: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter(|lbl| !is_pip_window_label(lbl))
+        .cloned()
+        .collect();
+    let (composed_primary_geom, composed_session) =
+        state.compose_multi_window_session(&live_labels, false);
+
+    let preserve_session =
+        composed_session.tabs.is_empty() && composed_session.extra_windows.is_empty();
+    if !preserve_session {
+        config.session = composed_session;
+    }
+
+    if let Some(pg) = composed_primary_geom {
+        config.window = Some(pg.clone());
+        let mut guard = state
+            .window_geometry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(pg);
+    } else if config.window.is_none() {
         config.window = state
             .window_geometry
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-    } else if !preserve_session {
+    } else if source_label == "main" || live_labels.len() <= 1 {
         let mut guard = state
             .window_geometry
             .lock()

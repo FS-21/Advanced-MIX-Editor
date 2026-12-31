@@ -17,7 +17,7 @@ use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 use crate::config::WindowGeometry;
 
-const MIN_LOGICAL_WIDTH: f64 = 640.0;
+const MIN_LOGICAL_WIDTH: f64 = 700.0;
 const MIN_LOGICAL_HEIGHT: f64 = 560.0;
 const DEFAULT_MAX_LOGICAL_WIDTH: f64 = 1360.0;
 const DEFAULT_MAX_LOGICAL_HEIGHT: f64 = 860.0;
@@ -212,7 +212,7 @@ fn main() {
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
                     let _ = commands::windows::spawn_app_window_internal(
-                        &app_clone, bootstrap, None, None, None, None,
+                        &app_clone, bootstrap, None, None, None, None, false, false,
                     );
                 });
                 return;

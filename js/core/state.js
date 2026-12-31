@@ -753,6 +753,42 @@ function _stateCleanSavedTabSession(raw) {
     };
 }
 
+function _stateCleanSavedWindowGeometry(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const x = Number(raw.x);
+    const y = Number(raw.y);
+    const width = Number(raw.width);
+    const height = Number(raw.height);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+        return null;
+    }
+    if (width <= 0 || height <= 0) return null;
+    return {
+        x: Math.round(x),
+        y: Math.round(y),
+        width: Math.round(width),
+        height: Math.round(height),
+        maximized: !!raw.maximized
+    };
+}
+
+function _stateCleanSavedWindowSession(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const tabs = Array.isArray(raw.tabs)
+        ? raw.tabs.map(_stateCleanSavedTabSession).filter(Boolean)
+        : [];
+    if (tabs.length === 0) return null;
+    const rawIdx = Number(raw.activeTabIndex);
+    const activeTabIndex = Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < tabs.length
+        ? rawIdx
+        : 0;
+    return {
+        window: _stateCleanSavedWindowGeometry(raw.window),
+        activeTabIndex,
+        tabs
+    };
+}
+
 function _stateSerializeSessionFromTabs() {
     if (!Array.isArray(state.tabs) || state.tabs.length === 0) {
         const existingTabs = (state.session && Array.isArray(state.session.tabs))
@@ -1453,13 +1489,17 @@ function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
         const loadedTabs = Array.isArray(cfg.session.tabs)
             ? cfg.session.tabs.map(_stateCleanSavedTabSession).filter(Boolean)
             : [];
+        const loadedExtraWindows = Array.isArray(cfg.session.extraWindows)
+            ? cfg.session.extraWindows.map(_stateCleanSavedWindowSession).filter(Boolean).slice(0, 12)
+            : [];
         const rawIdx = Number(cfg.session.activeTabIndex);
         const activeTabIndex = Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < loadedTabs.length
             ? rawIdx
             : 0;
         state.session = {
             activeTabIndex,
-            tabs: loadedTabs
+            tabs: loadedTabs,
+            extraWindows: loadedExtraWindows
         };
     }
 

@@ -863,11 +863,24 @@ pub struct SavedTabSession {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SavedWindowSession {
+    #[serde(default)]
+    pub window: Option<WindowGeometry>,
+    #[serde(default)]
+    pub active_tab_index: usize,
+    #[serde(default)]
+    pub tabs: Vec<SavedTabSession>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionState {
     #[serde(default)]
     pub active_tab_index: usize,
     #[serde(default)]
     pub tabs: Vec<SavedTabSession>,
+    #[serde(default)]
+    pub extra_windows: Vec<SavedWindowSession>,
 }
 
 fn default_pip_limit_policy() -> String {
@@ -1956,26 +1969,62 @@ pub fn serialize_ini(config: &AppConfig) -> String {
         out.push_str(&format!("Maximized={}\n", win.maximized));
     }
 
-    if !config.session.tabs.is_empty() || config.session.active_tab_index > 0 {
+    let write_session_tab = |out: &mut String, header: &str, tab: &SavedTabSession| {
+        out.push_str(&format!("\n[{}]\n", header));
+        out.push_str(&format!("Pinned={}\n", tab.pinned));
+        out.push_str(&format!("SplitEnabled={}\n", tab.split_enabled));
+        let ratio = if tab.split_ratio.is_finite() {
+            tab.split_ratio.clamp(0.15, 0.85)
+        } else {
+            0.5
+        };
+        out.push_str(&format!("SplitRatio={:.4}\n", ratio));
+        out.push_str(&format!("ActivePaneIndex={}\n", tab.active_pane_index.min(1)));
+        write_session_location(out, "Left", &tab.left_location);
+        if let Some(ref right_loc) = tab.right_location {
+            write_session_location(out, "Right", right_loc);
+        } else {
+            out.push_str("RightLocation=\n");
+        }
+    };
+
+    let non_empty_extra_windows: Vec<&SavedWindowSession> = config
+        .session
+        .extra_windows
+        .iter()
+        .filter(|w| !w.tabs.is_empty())
+        .collect();
+
+    if !config.session.tabs.is_empty()
+        || config.session.active_tab_index > 0
+        || !non_empty_extra_windows.is_empty()
+    {
         out.push_str("\n[Session]\n");
         out.push_str(&format!("ActiveTabIndex={}\n", config.session.active_tab_index));
 
         for (idx, tab) in config.session.tabs.iter().enumerate() {
-            out.push_str(&format!("\n[SessionTab.{}]\n", idx));
-            out.push_str(&format!("Pinned={}\n", tab.pinned));
-            out.push_str(&format!("SplitEnabled={}\n", tab.split_enabled));
-            let ratio = if tab.split_ratio.is_finite() {
-                tab.split_ratio.clamp(0.15, 0.85)
-            } else {
-                0.5
-            };
-            out.push_str(&format!("SplitRatio={:.4}\n", ratio));
-            out.push_str(&format!("ActivePaneIndex={}\n", tab.active_pane_index.min(1)));
-            write_session_location(&mut out, "Left", &tab.left_location);
-            if let Some(ref right_loc) = tab.right_location {
-                write_session_location(&mut out, "Right", right_loc);
-            } else {
-                out.push_str("RightLocation=\n");
+            write_session_tab(&mut out, &format!("SessionTab.{}", idx), tab);
+        }
+
+        for (win_idx, win_sess) in non_empty_extra_windows.iter().enumerate() {
+            out.push_str(&format!("\n[SessionWindow.{}]\n", win_idx));
+            let active_idx = win_sess
+                .active_tab_index
+                .min(win_sess.tabs.len().saturating_sub(1));
+            out.push_str(&format!("ActiveTabIndex={}\n", active_idx));
+            if let Some(ref geom) = win_sess.window {
+                out.push_str(&format!("X={}\n", geom.x));
+                out.push_str(&format!("Y={}\n", geom.y));
+                out.push_str(&format!("Width={}\n", geom.width));
+                out.push_str(&format!("Height={}\n", geom.height));
+                out.push_str(&format!("Maximized={}\n", geom.maximized));
+            }
+            for (tab_idx, tab) in win_sess.tabs.iter().enumerate() {
+                write_session_tab(
+                    &mut out,
+                    &format!("SessionWindow.{}.Tab.{}", win_idx, tab_idx),
+                    tab,
+                );
             }
         }
     }
@@ -2460,6 +2509,62 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
     let mut profiles_indexed: Vec<(usize, GameProfile)> = Vec::new();
     let mut fav_palettes_indexed: Vec<(usize, FavoritePaletteEntry)> = Vec::new();
     let mut session_tabs_indexed: Vec<(usize, SavedTabSession)> = Vec::new();
+    let mut session_win_meta: BTreeMap<usize, (usize, Option<WindowGeometry>)> = BTreeMap::new();
+    let mut session_win_tabs: BTreeMap<usize, Vec<(usize, SavedTabSession)>> = BTreeMap::new();
+
+    let parse_session_tab_entries = |entries: &[(String, String)]| -> Option<SavedTabSession> {
+        let mut pinned = false;
+        let mut split_enabled = false;
+        let mut split_ratio = 0.5f64;
+        let mut active_pane_index = 0usize;
+        let mut left_builder = SessionLocationBuilder::default();
+        let mut right_builder = SessionLocationBuilder::default();
+
+        for (k, v) in entries {
+            match k.as_str() {
+                "Pinned" => pinned = parse_bool(v, false),
+                "SplitEnabled" => split_enabled = parse_bool(v, false),
+                "SplitRatio" => {
+                    if let Ok(r) = v.parse::<f64>() {
+                        if r.is_finite() {
+                            split_ratio = r.clamp(0.15, 0.85);
+                        }
+                    }
+                }
+                "ActivePaneIndex" => {
+                    if let Ok(pi) = v.parse::<usize>() {
+                        active_pane_index = pi.min(1);
+                    }
+                }
+                "LeftLocation" => left_builder.location_json = Some(v.clone()),
+                "LeftKind" => left_builder.kind = Some(v.clone()),
+                "LeftBagName" => left_builder.bag_name = Some(v.clone()),
+                "LeftIdxName" => left_builder.idx_name = Some(v.clone()),
+                "LeftBagParentKind" => left_builder.bag_parent_kind = Some(v.clone()),
+                "LeftBagParentPath" => left_builder.bag_parent_path = Some(v.clone()),
+                "LeftBagParentChain" => left_builder.bag_parent_chain = Some(v.clone()),
+                "RightLocation" => right_builder.location_json = Some(v.clone()),
+                "RightKind" => right_builder.kind = Some(v.clone()),
+                "RightBagName" => right_builder.bag_name = Some(v.clone()),
+                "RightIdxName" => right_builder.idx_name = Some(v.clone()),
+                "RightBagParentKind" => right_builder.bag_parent_kind = Some(v.clone()),
+                "RightBagParentPath" => right_builder.bag_parent_path = Some(v.clone()),
+                "RightBagParentChain" => right_builder.bag_parent_chain = Some(v.clone()),
+                _ => {}
+            }
+        }
+
+        let left_location = left_builder.build()?;
+        let right_location = right_builder.build();
+        Some(SavedTabSession {
+            pinned,
+            split_enabled,
+            split_ratio,
+            active_pane_index,
+            left_location,
+            right_location,
+        })
+    };
 
     for (sec_name, entries) in &sections {
         if let Some(idx_str) = sec_name.strip_prefix("SearchHistory.") {
@@ -2616,63 +2721,57 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
             }
         } else if let Some(idx_str) = sec_name.strip_prefix("SessionTab.") {
             if let Ok(idx) = idx_str.parse::<usize>() {
-                let mut pinned = false;
-                let mut split_enabled = false;
-                let mut split_ratio = 0.5f64;
-                let mut active_pane_index = 0usize;
-                let mut left_builder = SessionLocationBuilder::default();
-                let mut right_builder = SessionLocationBuilder::default();
-
+                if let Some(tab) = parse_session_tab_entries(entries) {
+                    session_tabs_indexed.push((idx, tab));
+                }
+            }
+        } else if let Some(rest) = sec_name.strip_prefix("SessionWindow.") {
+            if let Some((win_str, tab_str)) = rest.split_once(".Tab.") {
+                if let (Ok(win_idx), Ok(tab_idx)) =
+                    (win_str.parse::<usize>(), tab_str.parse::<usize>())
+                {
+                    if let Some(tab) = parse_session_tab_entries(entries) {
+                        session_win_tabs
+                            .entry(win_idx)
+                            .or_default()
+                            .push((tab_idx, tab));
+                    }
+                }
+            } else if let Ok(win_idx) = rest.parse::<usize>() {
+                let mut active_tab_index = 0usize;
+                let mut gx: Option<i32> = None;
+                let mut gy: Option<i32> = None;
+                let mut gw: Option<u32> = None;
+                let mut gh: Option<u32> = None;
+                let mut gmax = false;
                 for (k, v) in entries {
                     match k.as_str() {
-                        "Pinned" => pinned = parse_bool(v, false),
-                        "SplitEnabled" => split_enabled = parse_bool(v, false),
-                        "SplitRatio" => {
-                            if let Ok(r) = v.parse::<f64>() {
-                                if r.is_finite() {
-                                    split_ratio = r.clamp(0.15, 0.85);
-                                }
+                        "ActiveTabIndex" => {
+                            if let Ok(idx) = v.parse::<usize>() {
+                                active_tab_index = idx;
                             }
                         }
-                        "ActivePaneIndex" => {
-                            if let Ok(pi) = v.parse::<usize>() {
-                                active_pane_index = pi.min(1);
-                            }
-                        }
-                        "LeftLocation" => left_builder.location_json = Some(v.clone()),
-                        "LeftKind" => left_builder.kind = Some(v.clone()),
-                        "LeftBagName" => left_builder.bag_name = Some(v.clone()),
-                        "LeftIdxName" => left_builder.idx_name = Some(v.clone()),
-                        "LeftBagParentKind" => left_builder.bag_parent_kind = Some(v.clone()),
-                        "LeftBagParentPath" => left_builder.bag_parent_path = Some(v.clone()),
-                        "LeftBagParentChain" => left_builder.bag_parent_chain = Some(v.clone()),
-                        "RightLocation" => right_builder.location_json = Some(v.clone()),
-                        "RightKind" => right_builder.kind = Some(v.clone()),
-                        "RightBagName" => right_builder.bag_name = Some(v.clone()),
-                        "RightIdxName" => right_builder.idx_name = Some(v.clone()),
-                        "RightBagParentKind" => right_builder.bag_parent_kind = Some(v.clone()),
-                        "RightBagParentPath" => right_builder.bag_parent_path = Some(v.clone()),
-                        "RightBagParentChain" => right_builder.bag_parent_chain = Some(v.clone()),
+                        "X" => gx = v.parse::<i32>().ok(),
+                        "Y" => gy = v.parse::<i32>().ok(),
+                        "Width" => gw = v.parse::<u32>().ok(),
+                        "Height" => gh = v.parse::<u32>().ok(),
+                        "Maximized" => gmax = parse_bool(v, false),
                         _ => {}
                     }
                 }
-
-                let left_location = left_builder.build();
-                let right_location = right_builder.build();
-
-                if let Some(left_loc) = left_location {
-                    session_tabs_indexed.push((
-                        idx,
-                        SavedTabSession {
-                            pinned,
-                            split_enabled,
-                            split_ratio,
-                            active_pane_index,
-                            left_location: left_loc,
-                            right_location,
-                        },
-                    ));
-                }
+                let geom = match (gx, gy, gw, gh) {
+                    (Some(x), Some(y), Some(width), Some(height)) if width > 0 && height > 0 => {
+                        Some(WindowGeometry {
+                            x,
+                            y,
+                            width,
+                            height,
+                            maximized: gmax,
+                        })
+                    }
+                    _ => None,
+                };
+                session_win_meta.insert(win_idx, (active_tab_index, geom));
             }
         }
     }
@@ -2693,6 +2792,22 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
         .into_iter()
         .map(|(_, item)| item)
         .collect();
+    let mut extra_windows: Vec<SavedWindowSession> = Vec::new();
+    for (win_idx, mut tabs_vec) in session_win_tabs {
+        tabs_vec.sort_by_key(|(ti, _)| *ti);
+        let tabs: Vec<SavedTabSession> = tabs_vec.into_iter().map(|(_, t)| t).collect();
+        if tabs.is_empty() {
+            continue;
+        }
+        let (raw_active, window) = session_win_meta.get(&win_idx).cloned().unwrap_or((0, None));
+        let active_tab_index = raw_active.min(tabs.len().saturating_sub(1));
+        extra_windows.push(SavedWindowSession {
+            window,
+            active_tab_index,
+            tabs,
+        });
+    }
+    cfg.session.extra_windows = extra_windows;
 
     cfg
 }
@@ -2890,6 +3005,30 @@ fn update_window_geometry_at_locked(
     write_config_atomic_locked(path, is_portable, &mut cfg)
 }
 
+fn update_session_state_at_locked(
+    path: &Path,
+    is_portable: bool,
+    window_geom: Option<WindowGeometry>,
+    session: SessionState,
+) -> AmeResult<()> {
+    let path_str = path.to_string_lossy().to_string();
+    let mut cfg = match fs::read_to_string(path) {
+        Ok(content) => parse_ini(&content, path_str, is_portable),
+        Err(_) => AppConfig {
+            config_path: path_str,
+            is_portable,
+            ..AppConfig::default()
+        },
+    };
+    let next_win = window_geom.or(cfg.window.clone());
+    if cfg.window == next_win && cfg.session == session {
+        return Ok(());
+    }
+    cfg.window = next_win;
+    cfg.session = session;
+    write_config_atomic_locked(path, is_portable, &mut cfg)
+}
+
 #[cfg(test)]
 fn save_config_at(path: &Path, is_portable: bool, config: AppConfig) -> AmeResult<AppConfig> {
     let lock = CONFIG_WRITE_LOCK.get_or_init(|| Mutex::new(()));
@@ -2999,6 +3138,18 @@ pub fn update_window_geometry(geom: WindowGeometry) -> AmeResult<()> {
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let (path, is_portable) = resolve_config_location();
     update_window_geometry_at_locked(&path, is_portable, geom)
+}
+
+/// Reloads the live INI file under the write lock, updates `[Window]` (if provided) and the full
+/// multi-window `[Session]` / `[SessionWindow.*]` sections without disturbing preferences or profiles.
+pub fn update_session_state(
+    window_geom: Option<WindowGeometry>,
+    session: SessionState,
+) -> AmeResult<()> {
+    let lock = CONFIG_WRITE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (path, is_portable) = resolve_config_location();
+    update_session_state_at_locked(&path, is_portable, window_geom, session)
 }
 
 /// Reloads the live INI file under the write lock, updates `[PipSizes]` and `[PipPositions]`
@@ -3288,6 +3439,7 @@ mod tests {
                         }),
                     },
                 ],
+                extra_windows: Vec::new(),
             },
             pip: PipConfig {
                 limit_policy: "warn".to_string(),
@@ -4351,6 +4503,119 @@ mod tests {
         assert_eq!(final_cfg.window, Some(geom));
         assert_eq!(final_cfg.game_profiles.len(), 2);
         assert_eq!(final_cfg.session.tabs.len(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_multi_window_session_ini_roundtrip_and_atomic_update() {
+        let dir = std::env::temp_dir().join(format!(
+            "ame-multiwin-session-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let ini_path = dir.join("Advanced-MIX-Editor.ini");
+
+        let mut cfg = AppConfig::default();
+        cfg.game_profiles.push(GameProfile {
+            id: "prof_1".to_string(),
+            name: "YR".to_string(),
+            path: r"C:\Games\YR".to_string(),
+            game: "yr".to_string(),
+            is_mod: false,
+            source: "custom".to_string(),
+            favorite: true,
+        });
+        cfg.window = Some(WindowGeometry {
+            x: 40,
+            y: 60,
+            width: 1180,
+            height: 740,
+            maximized: false,
+        });
+        cfg.session = SessionState {
+            active_tab_index: 0,
+            tabs: vec![SavedTabSession {
+                pinned: true,
+                split_enabled: false,
+                split_ratio: 0.5,
+                active_pane_index: 0,
+                left_location: Location::Dir {
+                    path: r"C:\Games\YR".to_string(),
+                },
+                right_location: None,
+            }],
+            extra_windows: vec![SavedWindowSession {
+                window: Some(WindowGeometry {
+                    x: 1220,
+                    y: 60,
+                    width: 700,
+                    height: 740,
+                    maximized: false,
+                }),
+                active_tab_index: 1,
+                tabs: vec![
+                    SavedTabSession {
+                        pinned: true,
+                        split_enabled: false,
+                        split_ratio: 0.5,
+                        active_pane_index: 0,
+                        left_location: Location::Mix {
+                            root_path: r"C:\Games\YR\ra2md.mix".to_string(),
+                            nested_chain: vec![],
+                        },
+                        right_location: None,
+                    },
+                    SavedTabSession {
+                        pinned: false,
+                        split_enabled: true,
+                        split_ratio: 0.45,
+                        active_pane_index: 1,
+                        left_location: Location::Dir {
+                            path: r"C:\Games\Mods".to_string(),
+                        },
+                        right_location: Some(Location::Dir {
+                            path: r"C:\Games\Backup".to_string(),
+                        }),
+                    },
+                ],
+            }],
+        };
+
+        let saved = save_config_at(&ini_path, true, cfg.clone()).expect("save multiwin config");
+        let parsed = parse_ini(
+            &fs::read_to_string(&ini_path).expect("read multiwin ini"),
+            ini_path.to_string_lossy().to_string(),
+            true,
+        );
+        assert_eq!(parsed.session, saved.session);
+        assert_eq!(parsed.session.extra_windows.len(), 1);
+        assert_eq!(
+            parsed.session.extra_windows[0].window,
+            Some(WindowGeometry {
+                x: 1220,
+                y: 60,
+                width: 700,
+                height: 740,
+                maximized: false,
+            })
+        );
+        assert_eq!(parsed.session.extra_windows[0].active_tab_index, 1);
+        assert_eq!(parsed.session.extra_windows[0].tabs.len(), 2);
+
+        // Atomic session update must preserve profiles while updating extra_windows.
+        let mut updated_session = parsed.session.clone();
+        updated_session.extra_windows[0].window.as_mut().unwrap().width = 720;
+        update_session_state_at_locked(&ini_path, true, None, updated_session.clone())
+            .expect("update session state");
+        let reread = parse_ini(
+            &fs::read_to_string(&ini_path).expect("reread ini"),
+            ini_path.to_string_lossy().to_string(),
+            true,
+        );
+        assert_eq!(reread.game_profiles.len(), 1);
+        assert_eq!(reread.session, updated_session);
 
         let _ = fs::remove_dir_all(&dir);
     }

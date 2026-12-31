@@ -2580,7 +2580,9 @@ export const api = {
         screenX = null,
         screenY = null,
         width = null,
-        height = null
+        height = null,
+        exactPosition = false,
+        maximized = false
     } = {}) {
         return _bridgeInvoke('create_app_window', {
             tabs,
@@ -2588,7 +2590,9 @@ export const api = {
             screenX,
             screenY,
             width,
-            height
+            height,
+            exactPosition: !!exactPosition,
+            maximized: !!maximized
         });
     },
     create_app_window(args) {

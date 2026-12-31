@@ -260,6 +260,22 @@
     flex: 1;
 }
 
+@media (max-width: 760px) {
+    .toolbar-horizontal {
+        gap: 3px;
+        padding: 0 6px;
+    }
+
+    .toolbar-sep {
+        margin: 0 3px;
+    }
+
+    .tool-btn.tool-btn-new {
+        padding: 0 7px;
+        gap: 4px;
+    }
+}
+
 .tool-btn {
     width: 30px;
     height: 30px;

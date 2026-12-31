@@ -9,14 +9,15 @@ use tauri::{
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::config::{PipPlacement, WindowGeometry};
+use crate::config::{PipPlacement, SavedTabSession, WindowGeometry};
 use crate::error::{AmeError, AmeResult};
+use crate::mix::Location;
 use crate::state::{is_pip_window_label, AppState, PipLiveGeometry, PipWindowRecord, WindowSummary};
 
-const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.9";
+const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.10";
 const DEFAULT_WINDOW_WIDTH_LOGICAL: f64 = 1180.0;
 const DEFAULT_WINDOW_HEIGHT_LOGICAL: f64 = 740.0;
-const MIN_WINDOW_WIDTH_LOGICAL: f64 = 640.0;
+const MIN_WINDOW_WIDTH_LOGICAL: f64 = 700.0;
 const MIN_WINDOW_HEIGHT_LOGICAL: f64 = 560.0;
 const DEFAULT_PIP_WIDTH_LOGICAL: f64 = 560.0;
 const DEFAULT_PIP_HEIGHT_LOGICAL: f64 = 460.0;
@@ -436,6 +437,7 @@ pub(crate) fn reveal_app_window(app: &AppHandle, label: &str) {
     }
     if let Some(window) = app.get_webview_window(label) {
         let should_maximize = (label == "main" && state.pending_maximize.swap(false, Ordering::SeqCst))
+            || state.take_pending_window_maximize(label)
             || (is_pip_window_label(label) && state.take_pending_pip_maximize(label));
         if should_maximize {
             let _ = window.maximize();
@@ -444,6 +446,109 @@ pub(crate) fn reveal_app_window(app: &AppHandle, label: &str) {
         let _ = window.set_focus();
         state.record_window_focus(label);
     }
+}
+
+fn snapshot_explorer_window_geometry(
+    win: &WebviewWindow,
+    existing: Option<WindowGeometry>,
+) -> Option<WindowGeometry> {
+    if win.is_minimized().unwrap_or(false) {
+        return existing;
+    }
+    let is_max = win.is_maximized().unwrap_or(false);
+    if is_max {
+        if let Some(mut g) = existing {
+            g.maximized = true;
+            return Some(g);
+        }
+        if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.inner_size()) {
+            if sz.width > 0 && sz.height > 0 {
+                return Some(WindowGeometry {
+                    x: pos.x,
+                    y: pos.y,
+                    width: sz.width,
+                    height: sz.height,
+                    maximized: true,
+                });
+            }
+        }
+        return None;
+    }
+    if let (Ok(pos), Ok(sz)) = (win.outer_position(), win.inner_size()) {
+        if sz.width > 0 && sz.height > 0 {
+            return Some(WindowGeometry {
+                x: pos.x,
+                y: pos.y,
+                width: sz.width,
+                height: sz.height,
+                maximized: false,
+            });
+        }
+    }
+    existing
+}
+
+fn extract_saved_tabs_from_bootstrap(raw_tabs: &[serde_json::Value]) -> Vec<SavedTabSession> {
+    let mut out = Vec::new();
+    for val in raw_tabs {
+        let Some(obj) = val.as_object() else {
+            continue;
+        };
+        if obj.get("kind").and_then(|v| v.as_str()) == Some("search") {
+            continue;
+        }
+        let left_val = obj
+            .get("leftPane")
+            .and_then(|p| p.get("location"))
+            .or_else(|| obj.get("leftLocation"));
+        let Some(left_loc) = left_val
+            .cloned()
+            .and_then(|v| serde_json::from_value::<Location>(v).ok())
+        else {
+            continue;
+        };
+        let split_enabled = obj
+            .get("splitEnabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let right_val = if split_enabled {
+            obj.get("rightPane")
+                .and_then(|p| p.get("location"))
+                .or_else(|| obj.get("savedSplitPane").and_then(|p| p.get("location")))
+                .or_else(|| obj.get("rightLocation"))
+        } else {
+            obj.get("savedSplitPane")
+                .and_then(|p| p.get("location"))
+                .or_else(|| obj.get("rightPane").and_then(|p| p.get("location")))
+                .or_else(|| obj.get("rightLocation"))
+        };
+        let right_location = right_val
+            .cloned()
+            .and_then(|v| serde_json::from_value::<Location>(v).ok());
+        let split_ratio = obj
+            .get("splitRatio")
+            .and_then(|v| v.as_f64())
+            .filter(|r| r.is_finite())
+            .map(|r| r.clamp(0.15, 0.85))
+            .unwrap_or(0.5);
+        let active_pane_index = if split_enabled
+            && (obj.get("activeSide").and_then(|v| v.as_str()) == Some("right")
+                || obj.get("activePaneIndex").and_then(|v| v.as_u64()) == Some(1))
+        {
+            1
+        } else {
+            0
+        };
+        out.push(SavedTabSession {
+            pinned: obj.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false),
+            split_enabled,
+            split_ratio,
+            active_pane_index,
+            left_location: left_loc,
+            right_location,
+        });
+    }
+    out
 }
 
 fn pip_geom_within_tolerance(a: PipLiveGeometry, b: PipLiveGeometry) -> bool {
@@ -683,9 +788,7 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
             app_handle.state::<AppState>().record_window_focus(&label);
         }
         WindowEvent::Moved(pos) => {
-            if !should_track_geometry(&app_handle, is_main)
-                || win_handle.is_minimized().unwrap_or(false)
-            {
+            if win_handle.is_minimized().unwrap_or(false) {
                 return;
             }
             let state = app_handle.state::<AppState>();
@@ -693,6 +796,33 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
                 return;
             }
             let is_max = win_handle.is_maximized().unwrap_or(false);
+            let existing = state.get_live_window_geometry(&label);
+            let next_live = if let Some(mut g) = existing {
+                if !is_max {
+                    g.x = pos.x;
+                    g.y = pos.y;
+                }
+                g.maximized = is_max;
+                Some(g)
+            } else if !is_max {
+                win_handle.inner_size().ok().and_then(|sz| {
+                    (sz.width > 0 && sz.height > 0).then_some(WindowGeometry {
+                        x: pos.x,
+                        y: pos.y,
+                        width: sz.width,
+                        height: sz.height,
+                        maximized: false,
+                    })
+                })
+            } else {
+                None
+            };
+            if let Some(ref g) = next_live {
+                state.update_live_window_geometry(&label, g.clone());
+            }
+            if !should_track_geometry(&app_handle, is_main) {
+                return;
+            }
             let mut guard = state
                 .window_geometry
                 .lock()
@@ -703,26 +833,12 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
                     g.y = pos.y;
                 }
                 g.maximized = is_max;
-            } else if !is_max {
-                if let Ok(sz) = win_handle.inner_size() {
-                    if sz.width > 0 && sz.height > 0 {
-                        *guard = Some(WindowGeometry {
-                            x: pos.x,
-                            y: pos.y,
-                            width: sz.width,
-                            height: sz.height,
-                            maximized: false,
-                        });
-                    }
-                }
+            } else if let Some(g) = next_live {
+                *guard = Some(g);
             }
         }
         WindowEvent::Resized(size) => {
-            if !should_track_geometry(&app_handle, is_main)
-                || win_handle.is_minimized().unwrap_or(false)
-                || size.width == 0
-                || size.height == 0
-            {
+            if win_handle.is_minimized().unwrap_or(false) || size.width == 0 || size.height == 0 {
                 return;
             }
             let state = app_handle.state::<AppState>();
@@ -730,6 +846,31 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
                 return;
             }
             let is_max = win_handle.is_maximized().unwrap_or(false);
+            let existing = state.get_live_window_geometry(&label);
+            let next_live = if let Some(mut g) = existing {
+                if !is_max {
+                    g.width = size.width;
+                    g.height = size.height;
+                }
+                g.maximized = is_max;
+                Some(g)
+            } else if !is_max {
+                win_handle.outer_position().ok().map(|pos| WindowGeometry {
+                    x: pos.x,
+                    y: pos.y,
+                    width: size.width,
+                    height: size.height,
+                    maximized: false,
+                })
+            } else {
+                None
+            };
+            if let Some(ref g) = next_live {
+                state.update_live_window_geometry(&label, g.clone());
+            }
+            if !should_track_geometry(&app_handle, is_main) {
+                return;
+            }
             let mut guard = state
                 .window_geometry
                 .lock()
@@ -740,23 +881,14 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
                     g.height = size.height;
                 }
                 g.maximized = is_max;
-            } else if !is_max {
-                if let Ok(pos) = win_handle.outer_position() {
-                    *guard = Some(WindowGeometry {
-                        x: pos.x,
-                        y: pos.y,
-                        width: size.width,
-                        height: size.height,
-                        maximized: false,
-                    });
-                }
+            } else if let Some(g) = next_live {
+                *guard = Some(g);
             }
         }
         WindowEvent::CloseRequested { api, .. } => {
             let state = app_handle.state::<AppState>();
-            if explorer_window_count(&app_handle, Some(&label)) == 0
-                && !state.app_closing_confirmed.load(Ordering::SeqCst)
-            {
+            let is_last_explorer = explorer_window_count(&app_handle, Some(&label)) == 0;
+            if is_last_explorer && !state.app_closing_confirmed.load(Ordering::SeqCst) {
                 let active_count = state.effective_active_tasks_count();
                 if active_count > 0 {
                     api.prevent_close();
@@ -771,48 +903,64 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
                     return;
                 }
             }
-            if !should_track_geometry(&app_handle, is_main) {
-                return;
+            let final_live_geom = snapshot_explorer_window_geometry(
+                &win_handle,
+                state.get_live_window_geometry(&label),
+            );
+            if let Some(ref g) = final_live_geom {
+                state.update_live_window_geometry(&label, g.clone());
             }
-            let geom = {
-                let mut guard = state
-                    .window_geometry
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                if !win_handle.is_minimized().unwrap_or(false) {
-                    let is_max = win_handle.is_maximized().unwrap_or(false);
-                    if !is_max {
-                        if let (Ok(pos), Ok(sz)) =
-                            (win_handle.outer_position(), win_handle.inner_size())
-                        {
-                            if sz.width > 0 && sz.height > 0 {
-                                *guard = Some(WindowGeometry {
-                                    x: pos.x,
-                                    y: pos.y,
-                                    width: sz.width,
-                                    height: sz.height,
-                                    maximized: false,
-                                });
-                            }
-                        }
-                    } else if let Some(ref mut g) = *guard {
-                        g.maximized = true;
-                    }
+            if should_track_geometry(&app_handle, is_main) {
+                if let Some(ref g) = final_live_geom {
+                    let mut guard = state
+                        .window_geometry
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    *guard = Some(g.clone());
                 }
-                guard.clone()
-            };
-            if let Some(win) = geom {
-                let _ = crate::config::update_window_geometry(win);
+            }
+            if is_last_explorer {
+                let (primary_geom, composed_session) =
+                    state.compose_multi_window_session(std::slice::from_ref(&label), true);
+                if !composed_session.tabs.is_empty() || !composed_session.extra_windows.is_empty() {
+                    let _ = crate::config::update_session_state(
+                        primary_geom.or(final_live_geom),
+                        composed_session,
+                    );
+                } else if let Some(win) = final_live_geom {
+                    let _ = crate::config::update_window_geometry(win);
+                }
+            } else if should_track_geometry(&app_handle, is_main) {
+                if let Some(win) = final_live_geom {
+                    let _ = crate::config::update_window_geometry(win);
+                }
             }
         }
         WindowEvent::Destroyed => {
             let state = app_handle.state::<AppState>();
+            let was_transfer = state.handle_explorer_window_closed(&label, None);
             if let Some(stale_target) = state.remove_window_state(&label) {
                 emit_drop_hover(&app_handle, &stale_target, false, Some(&label), None);
                 emit_file_drop_hover(&app_handle, &stale_target, false, Some(&label), 0.0, 0.0, None);
             }
             let remaining = explorer_window_count(&app_handle, Some(&label));
             broadcast_windows_changed(&app_handle, remaining);
+
+            // If this window closed after merging/transferring its tabs into another window,
+            // refresh the persisted multi-window session immediately so it is not restored again.
+            if was_transfer && remaining > 0 {
+                let live_labels: Vec<String> = app_handle
+                    .webview_windows()
+                    .keys()
+                    .filter(|k| !is_pip_window_label(k) && k.as_str() != label.as_str())
+                    .cloned()
+                    .collect();
+                let (primary_geom, composed_session) =
+                    state.compose_multi_window_session(&live_labels, false);
+                if !composed_session.tabs.is_empty() || !composed_session.extra_windows.is_empty() {
+                    let _ = crate::config::update_session_state(primary_geom, composed_session);
+                }
+            }
 
             // When the last explorer window closes, automatically close clean detached PiP windows.
             if remaining == 0 {
@@ -876,10 +1024,18 @@ pub(crate) fn spawn_app_window_internal(
     screen_y: Option<i32>,
     width: Option<u32>,
     height: Option<u32>,
+    exact_position: bool,
+    maximized: bool,
 ) -> AmeResult<String> {
     let state = app.state::<AppState>();
     let ref_geom = reference_window_geometry(app, &state);
     let label = state.allocate_window_label();
+    let initial_session_tabs = if bootstrap.kind == "tabs" {
+        extract_saved_tabs_from_bootstrap(&bootstrap.tabs)
+    } else {
+        Vec::new()
+    };
+    let initial_active_idx = bootstrap.activate_index;
     let payload_val =
         serde_json::to_value(&bootstrap).map_err(|e| AmeError::Io(e.to_string()))?;
     state.queue_window_bootstrap(&label, payload_val);
@@ -933,13 +1089,23 @@ pub(crate) fn spawn_app_window_internal(
                 .or_else(|| ref_geom.as_ref().map(|g| g.height))
                 .unwrap_or_else(|| (DEFAULT_WINDOW_HEIGHT_LOGICAL * scale).round() as u32);
             let desired = WindowGeometry {
-                x: sx.saturating_sub((target_w / 4) as i32),
-                y: sy.saturating_sub(20),
+                x: if exact_position {
+                    sx
+                } else {
+                    sx.saturating_sub((target_w / 4) as i32)
+                },
+                y: if exact_position {
+                    sy
+                } else {
+                    sy.saturating_sub(20)
+                },
                 width: target_w,
                 height: target_h,
-                maximized: false,
+                maximized,
             };
-            if let Some(cm) = cursor_mon {
+            if exact_position {
+                crate::compute_clamped_window_geometry(Some(&desired), &monitors, primary)
+            } else if let Some(cm) = cursor_mon {
                 crate::compute_clamped_window_geometry(Some(&desired), &[cm], Some(cm))
             } else {
                 crate::compute_clamped_window_geometry(Some(&desired), &monitors, primary)
@@ -977,9 +1143,26 @@ pub(crate) fn spawn_app_window_internal(
         }
     };
 
+    let mut tracked_geom = clamped.clone();
+    if let Some(ref mut g) = tracked_geom {
+        g.maximized = maximized;
+    }
     if let Some(geom) = clamped {
         let _ = win.set_size(PhysicalSize::new(geom.width, geom.height));
         let _ = win.set_position(PhysicalPosition::new(geom.x, geom.y));
+    }
+    if maximized {
+        state.set_pending_window_maximize(&label);
+    }
+    if !initial_session_tabs.is_empty() {
+        state.upsert_live_window_session(
+            &label,
+            initial_active_idx,
+            initial_session_tabs,
+            tracked_geom,
+        );
+    } else if let Some(g) = tracked_geom {
+        state.update_live_window_geometry(&label, g);
     }
 
     bind_window_lifecycle(app, &win, false);
@@ -1085,6 +1268,8 @@ pub async fn create_app_window(
     screen_y: Option<i32>,
     width: Option<u32>,
     height: Option<u32>,
+    exact_position: Option<bool>,
+    maximized: Option<bool>,
 ) -> AmeResult<String> {
     let bootstrap = match tabs {
         Some(tab_list) if !tab_list.is_empty() => {
@@ -1105,9 +1290,13 @@ pub async fn create_app_window(
             pip_payload: None,
         },
     };
+    let exact = exact_position.unwrap_or(false);
+    let max_flag = maximized.unwrap_or(false);
     // Offload window creation off the Win32 GUI/IPC thread to avoid WebView2 build deadlocks.
     tauri::async_runtime::spawn_blocking(move || {
-        spawn_app_window_internal(&app, bootstrap, screen_x, screen_y, width, height)
+        spawn_app_window_internal(
+            &app, bootstrap, screen_x, screen_y, width, height, exact, max_flag,
+        )
     })
     .await
     .map_err(|e| AmeError::Io(format!("Failed to join window creation task: {e}")))?
@@ -1167,6 +1356,7 @@ pub fn transfer_tabs_to_window(
     state.record_window_focus(trimmed_target);
 
     if close_source == Some(true) {
+        state.mark_window_closing_for_transfer(&source_label);
         // Defer closing slightly so the invoke response resolves cleanly before the WebView tears down.
         let source_win = window.clone();
         std::thread::spawn(move || {

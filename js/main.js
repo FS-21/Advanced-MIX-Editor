@@ -307,13 +307,85 @@ async function _mainValidateLocation(loc) {
     return null;
 }
 
+async function _mainRestoreExtraWindows(rawExtraWindows, restoreMode) {
+    if (!isNativeApp() || typeof api.createAppWindow !== 'function') return 0;
+    if (!Array.isArray(rawExtraWindows) || rawExtraWindows.length === 0) return 0;
+
+    let spawned = 0;
+    const capped = rawExtraWindows.slice(0, 12);
+    for (let w = 0; w < capped.length; w++) {
+        const savedWin = capped[w];
+        const rawTabs = (savedWin && Array.isArray(savedWin.tabs)) ? savedWin.tabs.slice(0, 30) : [];
+        if (rawTabs.length === 0) continue;
+
+        const candidates = [];
+        for (let i = 0; i < rawTabs.length; i++) {
+            const st = rawTabs[i];
+            if (!st || !st.leftLocation) continue;
+            if (restoreMode === 'pinned' && !st.pinned) continue;
+            candidates.push({ origIdx: i, st });
+        }
+        if (candidates.length === 0) continue;
+
+        candidates.sort((a, b) => Number(Boolean(b.st.pinned)) - Number(Boolean(a.st.pinned)));
+
+        const snapshots = [];
+        const origIndices = [];
+        for (let i = 0; i < candidates.length; i++) {
+            const { origIdx, st } = candidates[i];
+            const leftLoc = await _mainValidateLocation(st.leftLocation);
+            if (!leftLoc) continue;
+            const rightLoc = st.rightLocation ? await _mainValidateLocation(st.rightLocation) : null;
+            const ratioRaw = Number(st.splitRatio);
+            const splitRatio = (Number.isFinite(ratioRaw) && ratioRaw >= 0.15 && ratioRaw <= 0.85) ? ratioRaw : 0.5;
+            const splitEnabled = Boolean(rightLoc && st.splitEnabled);
+            snapshots.push({
+                kind: 'explorer',
+                pinned: !!st.pinned,
+                splitEnabled,
+                splitRatio,
+                activeSide: (splitEnabled && Number(st.activePaneIndex) === 1) ? 'right' : 'left',
+                leftPane: { location: leftLoc },
+                rightPane: splitEnabled ? { location: rightLoc } : null,
+                savedSplitPane: (rightLoc && !splitEnabled) ? { location: rightLoc } : null
+            });
+            origIndices.push(origIdx);
+        }
+        if (snapshots.length === 0) continue;
+
+        const wantedOrig = Number.isInteger(savedWin.activeTabIndex) ? savedWin.activeTabIndex : 0;
+        let activateIndex = origIndices.indexOf(wantedOrig);
+        if (activateIndex < 0) {
+            activateIndex = Math.max(0, Math.min(snapshots.length - 1, wantedOrig));
+        }
+
+        const geom = savedWin.window && typeof savedWin.window === 'object' ? savedWin.window : null;
+        try {
+            await api.createAppWindow({
+                tabs: snapshots,
+                activateIndex,
+                screenX: geom && Number.isFinite(Number(geom.x)) ? Math.round(Number(geom.x)) : null,
+                screenY: geom && Number.isFinite(Number(geom.y)) ? Math.round(Number(geom.y)) : null,
+                width: geom && Number.isFinite(Number(geom.width)) && Number(geom.width) > 0 ? Math.round(Number(geom.width)) : null,
+                height: geom && Number.isFinite(Number(geom.height)) && Number(geom.height) > 0 ? Math.round(Number(geom.height)) : null,
+                exactPosition: Boolean(geom),
+                maximized: Boolean(geom && geom.maximized)
+            });
+            spawned += 1;
+        } catch (err) {
+            console.warn('[main] Failed to restore detached window:', err);
+        }
+    }
+    return spawned;
+}
+
 async function _mainRestoreSavedSession() {
     const restoreMode = (state.prefs && state.prefs.sessionRestoreMode) || 'pinned';
     if (restoreMode === 'clean') return 0;
 
     const sess = state.session;
     const rawSavedTabs = (sess && Array.isArray(sess.tabs)) ? sess.tabs.slice(0, 30) : [];
-    if (rawSavedTabs.length === 0) return 0;
+    const rawExtraWindows = (sess && Array.isArray(sess.extraWindows)) ? sess.extraWindows.slice(0, 12) : [];
 
     const candidates = [];
     for (let i = 0; i < rawSavedTabs.length; i++) {
@@ -322,7 +394,6 @@ async function _mainRestoreSavedSession() {
         if (restoreMode === 'pinned' && !st.pinned) continue;
         candidates.push({ origIdx: i, st });
     }
-    if (candidates.length === 0) return 0;
 
     // Keep pinned tabs grouped before unpinned tabs while preserving order within each group
     candidates.sort((a, b) => Number(Boolean(b.st.pinned)) - Number(Boolean(a.st.pinned)));
@@ -363,35 +434,35 @@ async function _mainRestoreSavedSession() {
         restored.push({ origIdx, tab });
     }
 
-    if (restored.length === 0) {
-        if (skipped > 0) savePersistedState();
-        return 0;
-    }
-
-    const wantedOrig = Number.isInteger(sess.activeTabIndex) ? sess.activeTabIndex : 0;
-    let activeEntry = restored.find((r) => r.origIdx === wantedOrig);
-    if (!activeEntry) {
-        const clamped = Math.max(0, Math.min(restored.length - 1, wantedOrig));
-        activeEntry = restored[clamped];
-    }
-
-    state.activeTabId = activeEntry.tab.id;
-    renderTabs();
-    renderActiveTabWorkspace();
-
-    // Load active tab panes first for immediate responsiveness, then background tabs
-    const ordered = [activeEntry, ...restored.filter((r) => r !== activeEntry)];
-    for (let i = 0; i < ordered.length; i++) {
-        const tObj = ordered[i].tab;
-        if (tObj.leftPane && tObj.leftPane.location) {
-            await loadPaneLocation(tObj.leftPane, tObj.leftPane.location, { pushHistory: false, skipPersist: true });
+    if (restored.length > 0) {
+        const wantedOrig = Number.isInteger(sess.activeTabIndex) ? sess.activeTabIndex : 0;
+        let activeEntry = restored.find((r) => r.origIdx === wantedOrig);
+        if (!activeEntry) {
+            const clamped = Math.max(0, Math.min(restored.length - 1, wantedOrig));
+            activeEntry = restored[clamped];
         }
-        if (tObj.splitEnabled && tObj.rightPane && tObj.rightPane.location) {
-            await loadPaneLocation(tObj.rightPane, tObj.rightPane.location, { pushHistory: false, skipPersist: true });
+
+        state.activeTabId = activeEntry.tab.id;
+        renderTabs();
+        renderActiveTabWorkspace();
+
+        // Load active tab panes first for immediate responsiveness, then background tabs
+        const ordered = [activeEntry, ...restored.filter((r) => r !== activeEntry)];
+        for (let i = 0; i < ordered.length; i++) {
+            const tObj = ordered[i].tab;
+            if (tObj.leftPane && tObj.leftPane.location) {
+                await loadPaneLocation(tObj.leftPane, tObj.leftPane.location, { pushHistory: false, skipPersist: true });
+            }
+            if (tObj.splitEnabled && tObj.rightPane && tObj.rightPane.location) {
+                await loadPaneLocation(tObj.rightPane, tObj.rightPane.location, { pushHistory: false, skipPersist: true });
+            }
         }
     }
 
-    if (skipped > 0) {
+    // Spawn any detached windows saved in the previous session before syncing state to disk
+    const restoredExtra = await _mainRestoreExtraWindows(rawExtraWindows, restoreMode);
+
+    if (restored.length > 0 || restoredExtra > 0 || skipped > 0) {
         savePersistedState();
     }
     return restored.length;
@@ -889,11 +960,9 @@ async function _mainBootstrap() {
         _mainApplyExternalConfigUiSync(ev && ev.detail ? ev.detail : {});
     });
 
-    // Flush pending session/config edits before closing, skipping transfer closures and non-sole secondary windows
+    // Flush pending session/config edits before closing every non-transferring explorer window
     window.addEventListener('beforeunload', () => {
         if (isClosingForTabTransfer()) return;
-        const isPrimary = getWindowLabel() === 'main' || getAppWindowCount() <= 1;
-        if (!isPrimary) return;
         savePersistedState(true);
     });
 
@@ -915,13 +984,16 @@ async function _mainBootstrap() {
             if (state.tabs.length === 0) {
                 await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipPersist: true });
             }
+            savePersistedState();
         } else if (windowBootstrap && windowBootstrap.kind === 'blank') {
             await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipPersist: true });
+            savePersistedState();
         } else if (windowBootstrap && windowBootstrap.kind === 'cli') {
             const bootOpened = await _mainOpenCliPaths(windowBootstrap.cliArgs, { skipPersist: true });
             if (bootOpened === 0) {
                 await openNewExplorerTab({ kind: 'dir', path: await _mainResolveStartDir() }, { activate: true, skipPersist: true });
             }
+            savePersistedState();
         } else {
             const restoredCount = await _mainRestoreSavedSession();
             const cliOpened = await _mainOpenCliPaths(initInfo && initInfo.cliArgs);

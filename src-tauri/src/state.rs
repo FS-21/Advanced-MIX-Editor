@@ -9,7 +9,9 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::config::{PipPlacement, WindowGeometry};
+use crate::config::{
+    PipPlacement, SavedTabSession, SavedWindowSession, SessionState, WindowGeometry,
+};
 use crate::error::{AmeError, AmeResult};
 use crate::media::hva::HvaDocument;
 use crate::media::map::MapDocument;
@@ -1469,6 +1471,10 @@ pub struct AppState {
     pub window_summaries: Mutex<HashMap<String, WindowSummary>>,
     pub window_focus_order: Mutex<Vec<String>>,
     pub shown_windows: Mutex<HashSet<String>>,
+    pub live_window_sessions: Mutex<HashMap<String, SavedWindowSession>>,
+    recently_closed_windows: Mutex<Vec<(String, SavedWindowSession, Instant)>>,
+    transfer_closing_windows: Mutex<HashSet<String>>,
+    pending_window_maximize: Mutex<HashSet<String>>,
     pub active_drop_hover_target: Mutex<Option<String>>,
     active_drop_hover_source: Mutex<Option<String>>,
     pub next_window_seq: AtomicU64,
@@ -1549,6 +1555,10 @@ impl AppState {
             window_summaries: Mutex::new(HashMap::new()),
             window_focus_order: Mutex::new(vec!["main".to_string()]),
             shown_windows: Mutex::new(HashSet::new()),
+            live_window_sessions: Mutex::new(HashMap::new()),
+            recently_closed_windows: Mutex::new(Vec::new()),
+            transfer_closing_windows: Mutex::new(HashSet::new()),
+            pending_window_maximize: Mutex::new(HashSet::new()),
             active_drop_hover_target: Mutex::new(None),
             active_drop_hover_source: Mutex::new(None),
             next_window_seq: AtomicU64::new(2),
@@ -3152,6 +3162,10 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(label);
+        self.pending_window_maximize
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(label);
         self.pip_windows
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -3295,6 +3309,10 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(label);
+        self.pending_window_maximize
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(label);
         self.window_focus_order
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -3318,6 +3336,189 @@ impl AppState {
         } else {
             None
         }
+    }
+
+    pub fn set_pending_window_maximize(&self, label: &str) {
+        self.pending_window_maximize
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(label.to_string());
+    }
+
+    pub fn take_pending_window_maximize(&self, label: &str) -> bool {
+        self.pending_window_maximize
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(label)
+    }
+
+    pub fn mark_window_closing_for_transfer(&self, label: &str) {
+        self.transfer_closing_windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(label.to_string());
+    }
+
+    pub fn update_live_window_geometry(&self, label: &str, geom: WindowGeometry) {
+        let mut sessions = self
+            .live_window_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let entry = sessions.entry(label.to_string()).or_default();
+        entry.window = Some(geom);
+    }
+
+    pub fn get_live_window_geometry(&self, label: &str) -> Option<WindowGeometry> {
+        self.live_window_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(label)
+            .and_then(|s| s.window.clone())
+    }
+
+    pub fn upsert_live_window_session(
+        &self,
+        label: &str,
+        active_tab_index: usize,
+        tabs: Vec<SavedTabSession>,
+        geom: Option<WindowGeometry>,
+    ) {
+        let mut sessions = self
+            .live_window_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev_geom = sessions.get(label).and_then(|s| s.window.clone());
+        let clamped_active = if tabs.is_empty() {
+            0
+        } else {
+            active_tab_index.min(tabs.len().saturating_sub(1))
+        };
+        sessions.insert(
+            label.to_string(),
+            SavedWindowSession {
+                window: geom.or(prev_geom),
+                active_tab_index: clamped_active,
+                tabs,
+            },
+        );
+        // Prune expired recently-closed entries during regular live saves.
+        let now = Instant::now();
+        let mut closed = self
+            .recently_closed_windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        closed.retain(|(_, _, ts)| now.saturating_duration_since(*ts) <= Duration::from_secs(12));
+    }
+
+    /// Moves a closed explorer window out of live tracking. Returns `true` when the close was
+    /// initiated by a tab merge/transfer (so its tabs are already owned by another window).
+    pub fn handle_explorer_window_closed(
+        &self,
+        label: &str,
+        final_geom: Option<WindowGeometry>,
+    ) -> bool {
+        let was_transfer = self
+            .transfer_closing_windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(label);
+        let removed = self
+            .live_window_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(label);
+        if !was_transfer {
+            if let Some(mut sess) = removed {
+                if final_geom.is_some() {
+                    sess.window = final_geom;
+                }
+                if !sess.tabs.is_empty() {
+                    let now = Instant::now();
+                    let mut closed = self
+                        .recently_closed_windows
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    closed.retain(|(existing_lbl, _, ts)| {
+                        existing_lbl != label
+                            && now.saturating_duration_since(*ts) <= Duration::from_secs(12)
+                    });
+                    closed.push((label.to_string(), sess, now));
+                }
+            }
+        }
+        was_transfer
+    }
+
+    /// Composes an authoritative multi-window `SessionState` from live explorer windows
+    /// (plus recently closed windows within the shutdown grace period when exiting).
+    pub fn compose_multi_window_session(
+        &self,
+        live_labels: &[String],
+        include_recent_closed: bool,
+    ) -> (Option<WindowGeometry>, SessionState) {
+        let live_set: HashSet<&str> = live_labels.iter().map(String::as_str).collect();
+        let mut collected: Vec<(String, SavedWindowSession)> = Vec::new();
+        let mut seen_labels: HashSet<String> = HashSet::new();
+
+        {
+            let sessions = self
+                .live_window_sessions
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for (lbl, sess) in sessions.iter() {
+                if live_set.contains(lbl.as_str()) && !sess.tabs.is_empty() {
+                    collected.push((lbl.clone(), sess.clone()));
+                    seen_labels.insert(lbl.clone());
+                }
+            }
+        }
+
+        if include_recent_closed {
+            let now = Instant::now();
+            let mut closed = self
+                .recently_closed_windows
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            closed.retain(|(_, _, ts)| now.saturating_duration_since(*ts) <= Duration::from_secs(12));
+            for (lbl, sess, _) in closed.iter() {
+                if !seen_labels.contains(lbl) && !sess.tabs.is_empty() {
+                    collected.push((lbl.clone(), sess.clone()));
+                    seen_labels.insert(lbl.clone());
+                }
+            }
+        }
+
+        let sort_key = |lbl: &str| -> (u8, u64, String) {
+            if lbl == "main" {
+                (0, 0, lbl.to_string())
+            } else if let Some(rest) = lbl.strip_prefix("win-") {
+                if let Ok(num) = rest.parse::<u64>() {
+                    (1, num, lbl.to_string())
+                } else {
+                    (2, u64::MAX, lbl.to_string())
+                }
+            } else {
+                (2, u64::MAX, lbl.to_string())
+            }
+        };
+        collected.sort_by(|(a, _), (b, _)| sort_key(a).cmp(&sort_key(b)));
+
+        if collected.is_empty() {
+            return (None, SessionState::default());
+        }
+
+        let mut iter = collected.into_iter();
+        let (_, primary) = iter.next().expect("checked non-empty");
+        let extra_windows: Vec<SavedWindowSession> = iter.map(|(_, s)| s).collect();
+        let primary_geom = primary.window;
+        let session = SessionState {
+            active_tab_index: primary
+                .active_tab_index
+                .min(primary.tabs.len().saturating_sub(1)),
+            tabs: primary.tabs,
+            extra_windows,
+        };
+        (primary_geom, session)
     }
     #[cfg(test)]
     pub(crate) fn new_for_test() -> Self {
@@ -3371,6 +3572,10 @@ impl AppState {
             window_summaries: Mutex::new(HashMap::new()),
             window_focus_order: Mutex::new(vec!["main".to_string()]),
             shown_windows: Mutex::new(HashSet::new()),
+            live_window_sessions: Mutex::new(HashMap::new()),
+            recently_closed_windows: Mutex::new(Vec::new()),
+            transfer_closing_windows: Mutex::new(HashSet::new()),
+            pending_window_maximize: Mutex::new(HashSet::new()),
             active_drop_hover_target: Mutex::new(None),
             active_drop_hover_source: Mutex::new(None),
             next_window_seq: AtomicU64::new(2),
@@ -3877,5 +4082,72 @@ mod tests {
         assert!(queue.pop_frame(2).expect("pop 2").iter().all(|&x| x == 0x30));
         assert!(queue.pop_frame(3).expect("pop 3").iter().all(|&x| x == 0x40));
         bg.join().expect("bg joined");
+    }
+
+    #[test]
+    fn test_multi_window_session_compose_grace_and_transfer_close() {
+        let state = AppState::new_for_test();
+        let tab_main = SavedTabSession {
+            pinned: true,
+            split_enabled: false,
+            split_ratio: 0.5,
+            active_pane_index: 0,
+            left_location: Location::Dir {
+                path: r"C:\Games\RA2".to_string(),
+            },
+            right_location: None,
+        };
+        let tab_win2 = SavedTabSession {
+            pinned: true,
+            split_enabled: false,
+            split_ratio: 0.5,
+            active_pane_index: 0,
+            left_location: Location::Dir {
+                path: r"C:\Games\TS".to_string(),
+            },
+            right_location: None,
+        };
+        let geom_main = WindowGeometry {
+            x: 20,
+            y: 40,
+            width: 1180,
+            height: 740,
+            maximized: false,
+        };
+        let geom_win2 = WindowGeometry {
+            x: 1210,
+            y: 40,
+            width: 700,
+            height: 740,
+            maximized: false,
+        };
+
+        state.upsert_live_window_session("main", 0, vec![tab_main.clone()], Some(geom_main.clone()));
+        state.upsert_live_window_session("win-2", 0, vec![tab_win2.clone()], Some(geom_win2.clone()));
+
+        let live = vec!["win-2".to_string(), "main".to_string()];
+        let (p_geom, sess) = state.compose_multi_window_session(&live, false);
+        assert_eq!(p_geom, Some(geom_main.clone()));
+        assert_eq!(sess.tabs, vec![tab_main.clone()]);
+        assert_eq!(sess.extra_windows.len(), 1);
+        assert_eq!(sess.extra_windows[0].window, Some(geom_win2.clone()));
+        assert_eq!(sess.extra_windows[0].tabs, vec![tab_win2.clone()]);
+
+        // Closing win-2 right before closing main preserves win-2 within the shutdown grace window.
+        assert!(!state.handle_explorer_window_closed("win-2", None));
+        let (p_geom_exit, sess_exit) =
+            state.compose_multi_window_session(&["main".to_string()], true);
+        assert_eq!(p_geom_exit, Some(geom_main.clone()));
+        assert_eq!(sess_exit.tabs, vec![tab_main.clone()]);
+        assert_eq!(sess_exit.extra_windows.len(), 1);
+        assert_eq!(sess_exit.extra_windows[0].tabs, vec![tab_win2.clone()]);
+
+        // Transfer-closing a window must NOT record it into recently_closed_windows (no duplicate restore).
+        state.upsert_live_window_session("win-3", 0, vec![tab_win2.clone()], Some(geom_win2));
+        state.mark_window_closing_for_transfer("win-3");
+        assert!(state.handle_explorer_window_closed("win-3", None));
+        let (_, sess_after_merge) =
+            state.compose_multi_window_session(&["main".to_string()], true);
+        assert_eq!(sess_after_merge.extra_windows.len(), 1);
     }
 }

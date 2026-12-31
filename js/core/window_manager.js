@@ -27,7 +27,7 @@ const _WM_SUMMARY_DEBOUNCE_MS = 120;
 const _WM_OVERLAY_ID = 'windowTabDropOverlay';
 const _WM_DEFAULT_WIDTH = 1280;
 const _WM_DEFAULT_HEIGHT = 820;
-const _WM_MIN_WIDTH = 640;
+const _WM_MIN_WIDTH = 700;
 const _WM_MIN_HEIGHT = 560;
 
 let _wmInitialized = false;

@@ -13,10 +13,10 @@ use crate::config::{PipPlacement, WindowGeometry};
 use crate::error::{AmeError, AmeResult};
 use crate::state::{is_pip_window_label, AppState, PipLiveGeometry, PipWindowRecord, WindowSummary};
 
-const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.8";
+const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.9";
 const DEFAULT_WINDOW_WIDTH_LOGICAL: f64 = 1180.0;
 const DEFAULT_WINDOW_HEIGHT_LOGICAL: f64 = 740.0;
-const MIN_WINDOW_WIDTH_LOGICAL: f64 = 860.0;
+const MIN_WINDOW_WIDTH_LOGICAL: f64 = 640.0;
 const MIN_WINDOW_HEIGHT_LOGICAL: f64 = 560.0;
 const DEFAULT_PIP_WIDTH_LOGICAL: f64 = 560.0;
 const DEFAULT_PIP_HEIGHT_LOGICAL: f64 = 460.0;
@@ -33,6 +33,8 @@ const MAX_TITLE_CHARS: usize = 240;
 const EVENT_RECEIVE_TABS: &str = "ame:receive-tabs";
 const EVENT_MERGE_INTO: &str = "ame:merge-into";
 const EVENT_TAB_DROP_HOVER: &str = "ame:tab-drop-hover";
+const EVENT_FILE_DROP_HOVER: &str = "ame:file-drop-hover";
+const EVENT_FILE_DROP_COMMIT: &str = "ame:file-drop-commit";
 const EVENT_WINDOWS_CHANGED: &str = "ame:windows-changed";
 const EVENT_PIP_REGISTRY_CHANGED: &str = "ame:pip-registry-changed";
 const EVENT_PIP_CLOSE_REQUESTED: &str = "ame:pip-close-requested";
@@ -65,6 +67,24 @@ pub struct TabDropProbeResult {
     pub cursor_y: i32,
     pub target_label: Option<String>,
     pub outside_self: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDropProbeResult {
+    pub cursor_x: i32,
+    pub cursor_y: i32,
+    pub target_label: Option<String>,
+    pub outside_self: bool,
+    pub client_x: Option<f64>,
+    pub client_y: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDropDispatchResult {
+    pub delivered: bool,
+    pub target_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,6 +150,28 @@ struct TabDropHoverEvent {
     active: bool,
     source_label: Option<String>,
     tab_title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileDropHoverEvent {
+    target_label: String,
+    active: bool,
+    source_label: Option<String>,
+    client_x: f64,
+    client_y: f64,
+    drag_preview: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileDropCommitEvent {
+    target_label: String,
+    source_label: String,
+    client_x: f64,
+    client_y: f64,
+    drag_data: serde_json::Value,
+    force_copy: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -250,6 +292,76 @@ fn emit_drop_hover(
         tab_title: tab_title.map(|s| s.to_string()),
     };
     let _ = app.emit_to(target_label, EVENT_TAB_DROP_HOVER, payload);
+}
+
+fn emit_file_drop_hover(
+    app: &AppHandle,
+    target_label: &str,
+    active: bool,
+    source_label: Option<&str>,
+    client_x: f64,
+    client_y: f64,
+    drag_preview: Option<serde_json::Value>,
+) {
+    let payload = FileDropHoverEvent {
+        target_label: target_label.to_string(),
+        active,
+        source_label: source_label.map(|s| s.to_string()),
+        client_x,
+        client_y,
+        drag_preview,
+    };
+    let _ = app.emit_to(target_label, EVENT_FILE_DROP_HOVER, payload);
+}
+
+pub(crate) fn compute_client_coords_from_physical(
+    cursor_x: f64,
+    cursor_y: f64,
+    inner_x: i32,
+    inner_y: i32,
+    scale_factor: f64,
+) -> (f64, f64) {
+    let scale = if scale_factor.is_finite() && scale_factor >= 0.25 {
+        scale_factor
+    } else {
+        1.0
+    };
+    (
+        (cursor_x - inner_x as f64) / scale,
+        (cursor_y - inner_y as f64) / scale,
+    )
+}
+
+fn target_window_client_coords(win: &WebviewWindow, cursor_x: f64, cursor_y: f64) -> (f64, f64) {
+    let origin = win
+        .inner_position()
+        .ok()
+        .or_else(|| win.outer_position().ok());
+    let scale = win.scale_factor().unwrap_or(1.0);
+    match origin {
+        Some(pos) => compute_client_coords_from_physical(cursor_x, cursor_y, pos.x, pos.y, scale),
+        None => (0.0, 0.0),
+    }
+}
+
+fn collect_explorer_window_bounds(app: &AppHandle) -> Vec<WindowBoundsCandidate> {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, _)| !is_pip_window_label(label))
+        .filter_map(|(label, win)| {
+            let pos = win.outer_position().ok()?;
+            let size = win.outer_size().ok()?;
+            Some(WindowBoundsCandidate {
+                label,
+                x: pos.x,
+                y: pos.y,
+                width: size.width,
+                height: size.height,
+                visible: win.is_visible().unwrap_or(true),
+                minimized: win.is_minimized().unwrap_or(false),
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn explorer_window_count(app: &AppHandle, exclude: Option<&str>) -> usize {
@@ -697,6 +809,7 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
             let state = app_handle.state::<AppState>();
             if let Some(stale_target) = state.remove_window_state(&label) {
                 emit_drop_hover(&app_handle, &stale_target, false, Some(&label), None);
+                emit_file_drop_hover(&app_handle, &stale_target, false, Some(&label), 0.0, 0.0, None);
             }
             let remaining = explorer_window_count(&app_handle, Some(&label));
             broadcast_windows_changed(&app_handle, remaining);
@@ -1188,6 +1301,171 @@ pub fn probe_tab_drop_target(
         cursor_y,
         target_label,
         outside_self,
+    })
+}
+
+#[tauri::command]
+pub fn probe_file_drop_target(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    active: bool,
+    drag_preview: Option<serde_json::Value>,
+    clear_all: Option<bool>,
+) -> AmeResult<FileDropProbeResult> {
+    let self_label = window.label();
+    if clear_all == Some(true) {
+        if let Some(prev) = state.clear_all_drop_hover() {
+            emit_file_drop_hover(&app, &prev, false, Some(self_label), 0.0, 0.0, None);
+        }
+        let (cx, cy) = app
+            .cursor_position()
+            .map(|p| (p.x.round() as i32, p.y.round() as i32))
+            .unwrap_or((0, 0));
+        return Ok(FileDropProbeResult {
+            cursor_x: cx,
+            cursor_y: cy,
+            target_label: None,
+            outside_self: false,
+            client_x: None,
+            client_y: None,
+        });
+    }
+
+    if !active {
+        if let Some(prev) = state.clear_drop_hover_if_source(self_label) {
+            emit_file_drop_hover(&app, &prev, false, Some(self_label), 0.0, 0.0, None);
+        }
+        let (cx, cy) = app
+            .cursor_position()
+            .map(|p| (p.x.round() as i32, p.y.round() as i32))
+            .unwrap_or((0, 0));
+        return Ok(FileDropProbeResult {
+            cursor_x: cx,
+            cursor_y: cy,
+            target_label: None,
+            outside_self: false,
+            client_x: None,
+            client_y: None,
+        });
+    }
+
+    let cursor = match app.cursor_position() {
+        Ok(pos) => pos,
+        Err(e) => {
+            if let Some(prev) = state.clear_drop_hover_if_source(self_label) {
+                emit_file_drop_hover(&app, &prev, false, Some(self_label), 0.0, 0.0, None);
+            }
+            return Err(AmeError::Io(format!(
+                "Failed to read cursor position: {}",
+                e
+            )));
+        }
+    };
+    let cursor_x = cursor.x.round() as i32;
+    let cursor_y = cursor.y.round() as i32;
+
+    let candidates = collect_explorer_window_bounds(&app);
+    let focus_order = state.window_focus_order_snapshot();
+    let (target_label, outside_self) =
+        hit_test_tab_drop_target(cursor_x, cursor_y, self_label, &candidates, &focus_order);
+
+    let prev_target = state.set_drop_hover(self_label, target_label.clone());
+    if prev_target != target_label {
+        if let Some(prev) = prev_target.as_deref() {
+            emit_file_drop_hover(&app, prev, false, Some(self_label), 0.0, 0.0, None);
+        }
+    }
+
+    let mut client_x = None;
+    let mut client_y = None;
+    if let Some(next) = target_label.as_deref() {
+        if let Some(target_win) = app.get_webview_window(next) {
+            let (cx, cy) = target_window_client_coords(&target_win, cursor.x, cursor.y);
+            client_x = Some(cx);
+            client_y = Some(cy);
+            emit_file_drop_hover(&app, next, true, Some(self_label), cx, cy, drag_preview);
+        }
+    }
+
+    Ok(FileDropProbeResult {
+        cursor_x,
+        cursor_y,
+        target_label,
+        outside_self,
+        client_x,
+        client_y,
+    })
+}
+
+#[tauri::command]
+pub fn dispatch_file_drop(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    drag_data: serde_json::Value,
+    force_copy: bool,
+) -> AmeResult<FileDropDispatchResult> {
+    let self_label = window.label();
+    if let Some(prev) = state.clear_drop_hover_if_source(self_label) {
+        emit_file_drop_hover(&app, &prev, false, Some(self_label), 0.0, 0.0, None);
+    }
+
+    let cursor = match app.cursor_position() {
+        Ok(pos) => pos,
+        Err(_) => {
+            return Ok(FileDropDispatchResult {
+                delivered: false,
+                target_label: None,
+            });
+        }
+    };
+    let cursor_x = cursor.x.round() as i32;
+    let cursor_y = cursor.y.round() as i32;
+
+    let candidates = collect_explorer_window_bounds(&app);
+    let focus_order = state.window_focus_order_snapshot();
+    let (target_label, outside_self) =
+        hit_test_tab_drop_target(cursor_x, cursor_y, self_label, &candidates, &focus_order);
+
+    if !outside_self {
+        return Ok(FileDropDispatchResult {
+            delivered: false,
+            target_label: None,
+        });
+    }
+
+    let Some(next) = target_label else {
+        return Ok(FileDropDispatchResult {
+            delivered: false,
+            target_label: None,
+        });
+    };
+
+    let Some(target_win) = app.get_webview_window(&next) else {
+        return Ok(FileDropDispatchResult {
+            delivered: false,
+            target_label: None,
+        });
+    };
+
+    let (client_x, client_y) = target_window_client_coords(&target_win, cursor.x, cursor.y);
+    let _ = target_win.set_focus();
+    let payload = FileDropCommitEvent {
+        target_label: next.clone(),
+        source_label: self_label.to_string(),
+        client_x,
+        client_y,
+        drag_data,
+        force_copy,
+    };
+    let delivered = app
+        .emit_to(next.as_str(), EVENT_FILE_DROP_COMMIT, payload)
+        .is_ok();
+
+    Ok(FileDropDispatchResult {
+        delivered,
+        target_label: if delivered { Some(next) } else { None },
     })
 }
 
@@ -2280,5 +2558,22 @@ mod tests {
         assert!(sx > 400 && sy > 220);
         assert!(sx + 900 <= primary_mon.width as i32);
         assert!(sy + 700 <= primary_mon.height as i32);
+    }
+
+    #[test]
+    fn compute_client_coords_scales_and_handles_negative_monitors() {
+        let (cx1, cy1) = compute_client_coords_from_physical(1100.0, 420.0, 1000, 300, 1.0);
+        assert!((cx1 - 100.0).abs() < 1e-6);
+        assert!((cy1 - 120.0).abs() < 1e-6);
+
+        // 150% DPI scaling on a secondary monitor with negative X coordinates
+        let (cx2, cy2) = compute_client_coords_from_physical(-1050.0, 450.0, -1500, 150, 1.5);
+        assert!((cx2 - 300.0).abs() < 1e-6);
+        assert!((cy2 - 200.0).abs() < 1e-6);
+
+        // Invalid/zero scale factor falls back safely to 1.0
+        let (cx3, cy3) = compute_client_coords_from_physical(520.0, 280.0, 500, 200, 0.0);
+        assert!((cx3 - 20.0).abs() < 1e-6);
+        assert!((cy3 - 80.0).abs() < 1e-6);
     }
 }

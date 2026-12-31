@@ -2625,6 +2625,27 @@ export const api = {
         return this.probeTabDropTarget(args);
     },
 
+    probeFileDropTarget({ active = false, dragPreview = null, clearAll = false } = {}) {
+        return _bridgeInvoke('probe_file_drop_target', {
+            active: !!active,
+            dragPreview,
+            clearAll: !!clearAll
+        });
+    },
+    probe_file_drop_target(args) {
+        return this.probeFileDropTarget(args);
+    },
+
+    dispatchFileDrop({ dragData, forceCopy = false } = {}) {
+        return _bridgeInvoke('dispatch_file_drop', {
+            dragData,
+            forceCopy: !!forceCopy
+        });
+    },
+    dispatch_file_drop(args) {
+        return this.dispatchFileDrop(args);
+    },
+
     // Native multi-monitor floating PiP windows
 
     createPipWindow({

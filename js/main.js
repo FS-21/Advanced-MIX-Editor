@@ -60,6 +60,10 @@ import {
     findPaneById,
     resolveRowDropTargetLocation,
     markMatchingPanesStale,
+    handleLocationStaleEvent,
+    applyRemovedItemsToMatchingPanes,
+    handleRemoteFileDropHover,
+    handleRemoteFileDropCommit,
     clearAllDragHighlights,
     loadPaneLocation,
     reloadPane,
@@ -808,8 +812,11 @@ async function _mainBootstrap() {
     await Promise.all([
         listenEvent('ame://location-stale', (payload) => {
             if (!payload || !payload.rootKey) return;
-            markMatchingPanesStale(payload.rootKey, payload.sourcePaneId || null, payload.reason || 'externalChange');
-            renderTabs();
+            handleLocationStaleEvent(payload);
+        }),
+        listenEvent('ame://items-removed', (payload) => {
+            if (!payload || !payload.rootKey) return;
+            applyRemovedItemsToMatchingPanes(payload);
         }),
         listenEvent('ame://search-batch', (payload) => {
             onSearchBatch(payload);
@@ -870,6 +877,8 @@ async function _mainBootstrap() {
             },
             canTransferTab: (tabId) => _mainCanTransferTab(tabId),
             canCloseForMerge: () => _mainCanCloseWindowForMerge(),
+            onRemoteFileDropHover: (payload) => handleRemoteFileDropHover(payload),
+            onRemoteFileDropCommit: (payload) => handleRemoteFileDropCommit(payload),
             onWindowCountChange: () => {
                 updateToolbarState();
             }

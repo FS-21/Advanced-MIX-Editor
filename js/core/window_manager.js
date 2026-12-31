@@ -27,7 +27,7 @@ const _WM_SUMMARY_DEBOUNCE_MS = 120;
 const _WM_OVERLAY_ID = 'windowTabDropOverlay';
 const _WM_DEFAULT_WIDTH = 1280;
 const _WM_DEFAULT_HEIGHT = 820;
-const _WM_MIN_WIDTH = 820;
+const _WM_MIN_WIDTH = 640;
 const _WM_MIN_HEIGHT = 560;
 
 let _wmInitialized = false;
@@ -42,6 +42,7 @@ let _wmLastTabCount = 1;
 let _wmTransferInFlight = false;
 let _wmMergeInFlight = false;
 let _wmIsProbing = false;
+let _wmIsFileProbing = false;
 let _wmOverlayState = { active: false, tabTitle: '', sourceLabel: '' };
 let _wmUnlisteners = [];
 
@@ -467,6 +468,65 @@ export async function clearTabDropHover() {
     } catch (_) {}
 }
 
+export async function probeFileDropDuringDrag(active, dragPreview = null) {
+    _wmIsFileProbing = Boolean(active);
+    if (!isNativeApp() || typeof api.probeFileDropTarget !== 'function') {
+        return null;
+    }
+    try {
+        const res = await api.probeFileDropTarget({
+            active: Boolean(active),
+            dragPreview: dragPreview && typeof dragPreview === 'object' ? dragPreview : null,
+            clearAll: false
+        });
+        if (!res || typeof res !== 'object') return null;
+        return {
+            cursorX: Number.isFinite(Number(res.cursorX)) ? Math.round(Number(res.cursorX)) : 0,
+            cursorY: Number.isFinite(Number(res.cursorY)) ? Math.round(Number(res.cursorY)) : 0,
+            targetLabel: typeof res.targetLabel === 'string' && res.targetLabel ? res.targetLabel : null,
+            outsideSelf: Boolean(res.outsideSelf),
+            clientX: Number.isFinite(Number(res.clientX)) ? Number(res.clientX) : null,
+            clientY: Number.isFinite(Number(res.clientY)) ? Number(res.clientY) : null
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
+export async function clearFileDropHover() {
+    _wmIsFileProbing = false;
+    if (!isNativeApp() || typeof api.probeFileDropTarget !== 'function') {
+        return;
+    }
+    try {
+        await api.probeFileDropTarget({
+            active: false,
+            dragPreview: null,
+            clearAll: true
+        });
+    } catch (_) {}
+}
+
+export async function dispatchCrossWindowFileDrop(dragData, forceCopy = false) {
+    _wmIsFileProbing = false;
+    if (!isNativeApp() || typeof api.dispatchFileDrop !== 'function' || !dragData) {
+        return { delivered: false, targetLabel: null };
+    }
+    try {
+        const res = await api.dispatchFileDrop({
+            dragData,
+            forceCopy: Boolean(forceCopy)
+        });
+        if (!res || typeof res !== 'object') return { delivered: false, targetLabel: null };
+        return {
+            delivered: Boolean(res.delivered),
+            targetLabel: typeof res.targetLabel === 'string' && res.targetLabel ? res.targetLabel : null
+        };
+    } catch (_) {
+        return { delivered: false, targetLabel: null };
+    }
+}
+
 /* ==========================================================================
    EVENT HANDLERS & INITIALIZATION
    ========================================================================== */
@@ -537,6 +597,32 @@ function _wmHandleTabDropHover(payload) {
     _wmRenderLocalDropOverlay();
 }
 
+function _wmHandleFileDropHover(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.targetLabel && payload.targetLabel !== _wmLabel) return;
+    if (payload.sourceLabel && payload.sourceLabel === _wmLabel) return;
+    if (typeof _wmHooks.onRemoteFileDropHover === 'function') {
+        try {
+            _wmHooks.onRemoteFileDropHover(payload);
+        } catch (err) {
+            console.warn('[window_manager] onRemoteFileDropHover failed:', err);
+        }
+    }
+}
+
+function _wmHandleFileDropCommit(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.targetLabel && payload.targetLabel !== _wmLabel) return;
+    if (payload.sourceLabel && payload.sourceLabel === _wmLabel) return;
+    if (typeof _wmHooks.onRemoteFileDropCommit === 'function') {
+        try {
+            _wmHooks.onRemoteFileDropCommit(payload);
+        } catch (err) {
+            console.warn('[window_manager] onRemoteFileDropCommit failed:', err);
+        }
+    }
+}
+
 export async function initWindowManager(hooks = {}) {
     _wmHooks = Object.assign({}, _wmHooks, hooks || {});
 
@@ -579,6 +665,12 @@ export async function initWindowManager(hooks = {}) {
                     api.probeTabDropTarget({ active: false, tabTitle: null, clearAll: true }).catch(() => {});
                 }
             }
+            if (_wmIsFileProbing) {
+                _wmIsFileProbing = false;
+                if (isNativeApp() && typeof api.probeFileDropTarget === 'function') {
+                    api.probeFileDropTarget({ active: false, dragPreview: null, clearAll: true }).catch(() => {});
+                }
+            }
         });
 
         if (isNativeApp()) {
@@ -595,6 +687,8 @@ export async function initWindowManager(hooks = {}) {
                 addListener(() => listenWindowEvent('ame:receive-tabs', _wmHandleReceiveTabs)),
                 addListener(() => listenWindowEvent('ame:merge-into', _wmHandleMergeInto)),
                 addListener(() => listenWindowEvent('ame:tab-drop-hover', _wmHandleTabDropHover)),
+                addListener(() => listenWindowEvent('ame:file-drop-hover', _wmHandleFileDropHover)),
+                addListener(() => listenWindowEvent('ame:file-drop-commit', _wmHandleFileDropCommit)),
                 addListener(() => listenEvent('ame:windows-changed', (payload) => {
                     if (payload && Number.isFinite(Number(payload.count))) {
                         _wmNotifyCountChanged(Number(payload.count));

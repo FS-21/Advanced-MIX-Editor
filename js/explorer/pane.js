@@ -97,12 +97,23 @@ import {
     cancelTabSpringLoad
 } from './tabs.js';
 import { buildScopeFromLocation, handleInternalDropOnSearch } from './search.js';
+import {
+    getOtherAppWindows,
+    refreshAppWindowsList,
+    probeFileDropDuringDrag,
+    clearFileDropHover,
+    dispatchCrossWindowFileDrop
+} from '../core/window_manager.js';
 
 const _paneElements = new Map(); // paneId -> HTMLElement
 const _paneLoadTokens = new Map(); // paneId -> incremental request counter
+const _paneSilentRefreshTokens = new Map(); // paneId -> coalesced silent refresh counter
 const _paneHostBindings = new WeakMap(); // paneEl -> { pane, tab }
 const _paneTypeAhead = new WeakMap(); // paneEl -> { query, timer }
 const _PANE_TYPEAHEAD_TIMEOUT_MS = 900;
+const _PANE_REMOTE_PROBE_INTERVAL_MS = 40;
+let _paneRemoteGhostEl = null;
+let _paneRemoteGhostSig = '';
 
 function _paneClearTypeAhead(paneEl) {
     if (!paneEl) return;
@@ -1566,7 +1577,7 @@ function _paneRenderTableRows(pane, paneEl, tab) {
         row.addEventListener('click', (e) => {
             e.stopPropagation();
             _paneActivateForTab(pane, tab);
-            _paneHandleRowClick(pane, paneEl, entries, entry, e);
+            _paneHandleRowClick(pane, paneEl, _paneGetSortedFilteredEntries(pane), entry, e);
         });
 
         row.addEventListener('dblclick', (e) => {
@@ -1595,8 +1606,8 @@ function _paneRenderTableRows(pane, paneEl, tab) {
             _paneOpenRowContextMenu(pane, e.clientX, e.clientY);
         });
 
-        // Pointer-based internal drag source (works cleanly with Tauri v2 dragDropEnabled: true)
-        row.addEventListener('mousedown', (e) => {
+        // Pointer-based internal drag source (supports pointer capture across detached AME windows)
+        row.addEventListener('pointerdown', (e) => {
             if (e.button !== 0) return;
             _paneStartRowPointerDrag(e, pane, paneEl, tab, key, entry);
         });
@@ -1623,39 +1634,286 @@ function _panePositionDragGhost(ghost, clientX, clientY) {
     ghost.style.top = `${Math.max(0, Math.round(y))}px`;
 }
 
+function _paneSetGhostActionState(ghostEl, { hoverMode = 'default', isDiskSource = false, isCtrlHeld = false } = {}) {
+    if (!ghostEl) return;
+    const actionEl = ghostEl.querySelector('[data-drag-action]');
+    if (!actionEl) return;
+    if (hoverMode === 'search') {
+        actionEl.hidden = true;
+        actionEl.classList.remove('is-move', 'is-copy');
+        document.body.classList.remove('ame-dragging-copy');
+        return;
+    }
+    const willMove = isDiskSource && hoverMode !== 'archive' && !isCtrlHeld;
+    actionEl.hidden = false;
+    actionEl.textContent = willMove ? t('pane_drag_action_move') : t('pane_drag_action_copy');
+    actionEl.classList.toggle('is-move', willMove);
+    actionEl.classList.toggle('is-copy', !willMove);
+    document.body.classList.toggle('ame-dragging-copy', !willMove);
+}
+
+function _paneUpdateDragHoverAt(clientX, clientY, {
+    ghostEl = null,
+    isDiskSource = false,
+    isCtrlHeld = false,
+    sourcePaneId = null,
+    dragEntries = null,
+    isCrossWindow = false
+} = {}) {
+    let hoverMode = 'default';
+    _panePositionDragGhost(ghostEl, clientX, clientY);
+    clearAllDragHighlights();
+
+    const hitEl = document.elementFromPoint(clientX, clientY);
+    if (!hitEl || !hitEl.closest) {
+        cancelTabSpringLoad();
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        return hoverMode;
+    }
+
+    const tabEl = hitEl.closest('.chrome-tab[data-tab-id]');
+    if (tabEl) {
+        tabEl.classList.add('drag-file-over');
+        const tabId = tabEl.getAttribute('data-tab-id');
+        const targetTab = state.tabs.find((item) => item.id === tabId);
+        if (targetTab && targetTab.kind === 'search') {
+            hoverMode = 'search';
+        } else if (targetTab) {
+            const tp = getActivePane(targetTab);
+            hoverMode = (tp && tp.location && !isMixLocation(tp.location) && !isBagLocation(tp.location))
+                ? 'disk'
+                : 'archive';
+        }
+        scheduleTabSpringLoad(tabId);
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        return hoverMode;
+    }
+
+    cancelTabSpringLoad();
+
+    const searchTabEl = hitEl.closest('.search-tab');
+    if (searchTabEl) {
+        hoverMode = 'search';
+        const sb = searchTabEl.querySelector('.scope-chips-bar');
+        if (sb) sb.classList.add('drag-drop-target');
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        return hoverMode;
+    }
+
+    const targetPaneEl = hitEl.closest('.explorer-pane[data-pane-id]');
+    if (!targetPaneEl) {
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        return hoverMode;
+    }
+
+    const targetPaneId = targetPaneEl.getAttribute('data-pane-id');
+    const hoveredPane = findPaneById(targetPaneId);
+    const targetRow = hitEl.closest('tr[data-drop-container="1"]');
+    if (targetRow) {
+        const targetRowKey = targetRow.getAttribute('data-entry-key');
+        const isSelfRow = !isCrossWindow &&
+            sourcePaneId &&
+            targetPaneId === sourcePaneId &&
+            Array.isArray(dragEntries) &&
+            dragEntries.some((ent) => getPaneEntryKey(ent) === targetRowKey);
+        if (!isSelfRow) {
+            targetRow.classList.add('row-drag-over');
+            const rowLoc = hoveredPane ? resolveRowDropTargetLocation(hoveredPane, targetRow) : null;
+            if (rowLoc) {
+                hoverMode = (!isMixLocation(rowLoc) && !isBagLocation(rowLoc)) ? 'disk' : 'archive';
+            }
+        }
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        return hoverMode;
+    }
+
+    if (isCrossWindow || !sourcePaneId || targetPaneId !== sourcePaneId) {
+        targetPaneEl.classList.add('drag-drop-target');
+        if (hoveredPane && hoveredPane.location) {
+            hoverMode = (!isMixLocation(hoveredPane.location) && !isBagLocation(hoveredPane.location))
+                ? 'disk'
+                : 'archive';
+        }
+    }
+    _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+    return hoverMode;
+}
+
+function _paneCommitDragDropAt(clientX, clientY, dragData, { forceCopy = false, isCrossWindow = false } = {}) {
+    if (!dragData) return false;
+    const hitEl = document.elementFromPoint(clientX, clientY);
+    if (!hitEl || !hitEl.closest) return false;
+
+    // Dropped onto a tab pill
+    const tabEl = hitEl.closest('.chrome-tab[data-tab-id]');
+    if (tabEl) {
+        const tabId = tabEl.getAttribute('data-tab-id');
+        const targetTab = state.tabs.find((item) => item.id === tabId);
+        if (!targetTab) return false;
+        if (targetTab.kind === 'search') {
+            handleInternalDropOnSearch(dragData, targetTab);
+        } else {
+            const targetPane = getActivePane(targetTab);
+            if (targetPane) {
+                transferInternalDrag(dragData, targetPane, null, { forceCopy, isCrossWindow });
+            }
+        }
+        return true;
+    }
+
+    // Dropped onto Search Tab (Scope Chips Bar or results area)
+    const searchTabEl = hitEl.closest('.search-tab');
+    if (searchTabEl) {
+        const activeTab = getActiveTab();
+        if (activeTab && activeTab.kind === 'search') {
+            handleInternalDropOnSearch(dragData, activeTab);
+            return true;
+        }
+        return false;
+    }
+
+    // Dropped onto a subfolder/MIX row or onto an explorer pane
+    const targetPaneEl = hitEl.closest('.explorer-pane[data-pane-id]');
+    if (!targetPaneEl) return false;
+
+    const targetPaneId = targetPaneEl.getAttribute('data-pane-id');
+    const targetPane = findPaneById(targetPaneId);
+    if (!targetPane) return false;
+
+    const targetRow = hitEl.closest('tr[data-drop-container="1"]');
+    if (targetRow) {
+        const targetRowKey = targetRow.getAttribute('data-entry-key');
+        const isSelfRow = !isCrossWindow &&
+            targetPane.id === dragData.sourcePaneId &&
+            Array.isArray(dragData.entries) &&
+            dragData.entries.some((ent) => getPaneEntryKey(ent) === targetRowKey);
+        if (isSelfRow) return false;
+        const targetLoc = resolveRowDropTargetLocation(targetPane, targetRow);
+        if (targetLoc) {
+            transferInternalDrag(dragData, targetPane, targetLoc, { forceCopy, isCrossWindow });
+            return true;
+        }
+        return false;
+    }
+
+    if (isCrossWindow || targetPane.id !== dragData.sourcePaneId) {
+        transferInternalDrag(dragData, targetPane, null, { forceCopy, isCrossWindow });
+        return true;
+    }
+    return false;
+}
+
+export function handleRemoteFileDropHover(payload) {
+    if (!payload || !payload.active) {
+        if (_paneRemoteGhostEl && _paneRemoteGhostEl.parentNode) {
+            _paneRemoteGhostEl.parentNode.removeChild(_paneRemoteGhostEl);
+        }
+        _paneRemoteGhostEl = null;
+        _paneRemoteGhostSig = '';
+        document.body.classList.remove('ame-dragging-internal', 'ame-dragging-copy');
+        clearAllDragHighlights();
+        cancelTabSpringLoad();
+        return;
+    }
+
+    const preview = (payload.dragPreview && typeof payload.dragPreview === 'object') ? payload.dragPreview : {};
+    const label = String(preview.label || '');
+    const count = Math.max(1, Number(preview.count) || 1);
+    const iconKey = String(preview.iconKey || 'file');
+    const iconSvg = (iconKey && ICONS[iconKey]) || ICONS.file;
+    const sig = `${iconKey}\u0000${label}\u0000${count}`;
+
+    if (!_paneRemoteGhostEl || !_paneRemoteGhostEl.isConnected || _paneRemoteGhostSig !== sig) {
+        if (_paneRemoteGhostEl && _paneRemoteGhostEl.parentNode) {
+            _paneRemoteGhostEl.parentNode.removeChild(_paneRemoteGhostEl);
+        }
+        _paneRemoteGhostEl = _paneCreateDragGhost(iconSvg, label, count);
+        _paneRemoteGhostSig = sig;
+    }
+
+    document.body.classList.add('ame-dragging-internal');
+    const cx = Number.isFinite(Number(payload.clientX)) ? Number(payload.clientX) : 0;
+    const cy = Number.isFinite(Number(payload.clientY)) ? Number(payload.clientY) : 0;
+    _paneUpdateDragHoverAt(cx, cy, {
+        ghostEl: _paneRemoteGhostEl,
+        isDiskSource: Boolean(preview.isDiskSource),
+        isCtrlHeld: Boolean(preview.ctrlHeld),
+        sourcePaneId: null,
+        dragEntries: null,
+        isCrossWindow: true
+    });
+}
+
+export function handleRemoteFileDropCommit(payload) {
+    handleRemoteFileDropHover({ active: false });
+    if (!payload || !payload.dragData) return;
+    const cx = Number.isFinite(Number(payload.clientX)) ? Number(payload.clientX) : 0;
+    const cy = Number.isFinite(Number(payload.clientY)) ? Number(payload.clientY) : 0;
+    _paneCommitDragDropAt(cx, cy, payload.dragData, {
+        forceCopy: Boolean(payload.forceCopy),
+        isCrossWindow: true
+    });
+}
+
 function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
     const startX = downEv.clientX;
     const startY = downEv.clientY;
+    const pointerId = downEv.pointerId;
     let started = false;
+    let finished = false;
+    let captured = false;
     let ghostEl = null;
+    let ghostIconKey = 'file';
+    let ghostLabel = '';
+    let ghostCount = 1;
     let isCtrlHeld = Boolean(downEv.ctrlKey);
-    let hoverMode = 'default'; // 'default' | 'disk' | 'archive' | 'search'
+    let hoverMode = 'default';
+    let outsideWindow = false;
+    let wasProbingRemote = false;
+    let probeInFlight = false;
+    let lastProbeAt = 0;
     const isDiskSource = Boolean(pane && pane.location && !isMixLocation(pane.location) && !isBagLocation(pane.location));
 
-    const updateGhostAction = () => {
-        if (!ghostEl) return;
-        const actionEl = ghostEl.querySelector('[data-drag-action]');
-        if (!actionEl) return;
-        if (hoverMode === 'search') {
-            actionEl.hidden = true;
-            actionEl.classList.remove('is-move', 'is-copy');
-            document.body.classList.remove('ame-dragging-copy');
-            return;
-        }
-        const willMove = isDiskSource && hoverMode !== 'archive' && !isCtrlHeld;
-        actionEl.hidden = false;
-        actionEl.textContent = willMove ? t('pane_drag_action_move') : t('pane_drag_action_copy');
-        actionEl.classList.toggle('is-move', willMove);
-        actionEl.classList.toggle('is-copy', !willMove);
-        document.body.classList.toggle('ame-dragging-copy', !willMove);
+    const buildRemotePreview = () => ({
+        label: ghostLabel,
+        count: ghostCount,
+        iconKey: ghostIconKey,
+        isDiskSource,
+        ctrlHeld: isCtrlHeld
+    });
+
+    const scheduleRemoteProbe = (forceNow = false) => {
+        if (finished || probeInFlight) return;
+        const now = performance.now();
+        if (!forceNow && (now - lastProbeAt) < _PANE_REMOTE_PROBE_INTERVAL_MS) return;
+        lastProbeAt = now;
+        probeInFlight = true;
+        wasProbingRemote = true;
+        probeFileDropDuringDrag(true, buildRemotePreview())
+            .then((res) => {
+                probeInFlight = false;
+                if (finished) return;
+                if (!outsideWindow) return;
+                if (ghostEl) {
+                    ghostEl.style.display = (res && res.targetLabel) ? 'none' : '';
+                }
+            })
+            .catch(() => {
+                probeInFlight = false;
+            });
     };
 
     const cleanup = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
+        finished = true;
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
         window.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('keyup', onKeyUp, true);
-        window.removeEventListener('blur', onCancel);
+        if (captured && paneEl && typeof paneEl.releasePointerCapture === 'function') {
+            try { paneEl.releasePointerCapture(pointerId); } catch (_) {}
+            captured = false;
+        }
         if (ghostEl && ghostEl.parentNode) {
             ghostEl.parentNode.removeChild(ghostEl);
         }
@@ -1666,9 +1924,15 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
         cancelTabSpringLoad();
     };
 
-    const onCancel = () => {
+    const onCancel = (ev) => {
+        if (ev && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
+        if (finished) return;
+        const shouldClearRemote = wasProbingRemote;
         state.internalDrag = null;
         cleanup();
+        if (shouldClearRemote) {
+            clearFileDropHover().catch(() => {});
+        }
     };
 
     const onKeyDown = (e) => {
@@ -1680,18 +1944,27 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
         }
         if (e.key === 'Control' && !isCtrlHeld) {
             isCtrlHeld = true;
-            updateGhostAction();
+            if (outsideWindow && wasProbingRemote) {
+                scheduleRemoteProbe(true);
+            } else {
+                _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+            }
         }
     };
 
     const onKeyUp = (e) => {
         if (e.key === 'Control' && isCtrlHeld) {
             isCtrlHeld = false;
-            updateGhostAction();
+            if (outsideWindow && wasProbingRemote) {
+                scheduleRemoteProbe(true);
+            } else {
+                _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+            }
         }
     };
 
     const onMove = (ev) => {
+        if (finished || (ev.pointerId !== undefined && ev.pointerId !== pointerId)) return;
         isCtrlHeld = Boolean(ev.ctrlKey);
         if (!started) {
             if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
@@ -1719,6 +1992,15 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
                 return;
             }
 
+            if (paneEl && typeof paneEl.setPointerCapture === 'function' && pointerId !== undefined) {
+                try {
+                    paneEl.setPointerCapture(pointerId);
+                    captured = true;
+                } catch (_) {
+                    captured = false;
+                }
+            }
+
             state.internalDrag = {
                 sourcePaneId: pane.id,
                 sourceLocation: cloneLocation(pane.location),
@@ -1727,98 +2009,61 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
             };
 
             const dragIconKey = (!entry.isDir && !entry.isMix) ? getViewerRowIconKey(entry, pane) : null;
-            const ghostIcon = selected.length === 1
-                ? (entry.isDir ? ICONS.folder : (entry.isMix ? ICONS.mix : ((dragIconKey && ICONS[dragIconKey]) || ICONS.file)))
-                : ICONS.copy;
-            const ghostLabel = selected.length === 1
+            ghostIconKey = selected.length === 1
+                ? (entry.isDir ? 'folder' : (entry.isMix ? 'mix' : ((dragIconKey && ICONS[dragIconKey]) ? dragIconKey : 'file')))
+                : 'copy';
+            const ghostIcon = ICONS[ghostIconKey] || ICONS.file;
+            ghostLabel = selected.length === 1
                 ? selected[0].name
                 : t('pane_drag_more', { name: selected[0].name, count: selected.length - 1 });
-            ghostEl = _paneCreateDragGhost(ghostIcon, ghostLabel, selected.length);
+            ghostCount = selected.length;
+            ghostEl = _paneCreateDragGhost(ghostIcon, ghostLabel, ghostCount);
             document.body.classList.add('ame-dragging-internal');
             document.body.style.userSelect = 'none';
+            refreshAppWindowsList().catch(() => {});
         }
 
-        hoverMode = 'default';
-        _panePositionDragGhost(ghostEl, ev.clientX, ev.clientY);
-        clearAllDragHighlights();
+        const nowOutside = ev.clientX < 0 || ev.clientX > window.innerWidth ||
+            ev.clientY < 0 || ev.clientY > window.innerHeight;
 
-        const hitEl = document.elementFromPoint(ev.clientX, ev.clientY);
-        if (!hitEl || !hitEl.closest) {
+        if (nowOutside && getOtherAppWindows().length > 0) {
+            outsideWindow = true;
+            hoverMode = 'default';
+            clearAllDragHighlights();
             cancelTabSpringLoad();
-            updateGhostAction();
+            _panePositionDragGhost(ghostEl, ev.clientX, ev.clientY);
+            _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+            scheduleRemoteProbe(false);
             return;
         }
 
-        const tabEl = hitEl.closest('.chrome-tab[data-tab-id]');
-        if (tabEl) {
-            tabEl.classList.add('drag-file-over');
-            const tabId = tabEl.getAttribute('data-tab-id');
-            const targetTab = state.tabs.find((item) => item.id === tabId);
-            if (targetTab && targetTab.kind === 'search') {
-                hoverMode = 'search';
-            } else if (targetTab) {
-                const tp = getActivePane(targetTab);
-                hoverMode = (tp && tp.location && !isMixLocation(tp.location) && !isBagLocation(tp.location))
-                    ? 'disk'
-                    : 'archive';
-            }
-            scheduleTabSpringLoad(tabId);
-            updateGhostAction();
-            return;
-        }
-
-        cancelTabSpringLoad();
-
-        const searchTabEl = hitEl.closest('.search-tab');
-        if (searchTabEl) {
-            hoverMode = 'search';
-            const sb = searchTabEl.querySelector('.scope-chips-bar');
-            if (sb) sb.classList.add('drag-drop-target');
-            updateGhostAction();
-            return;
-        }
-
-        const targetPaneEl = hitEl.closest('.explorer-pane[data-pane-id]');
-        if (!targetPaneEl) {
-            updateGhostAction();
-            return;
-        }
-
-        const targetPaneId = targetPaneEl.getAttribute('data-pane-id');
-        const hoveredPane = findPaneById(targetPaneId);
-        const targetRow = hitEl.closest('tr[data-drop-container="1"]');
-        if (targetRow) {
-            const targetRowKey = targetRow.getAttribute('data-entry-key');
-            const isSelfRow =
-                targetPaneId === pane.id &&
-                state.internalDrag &&
-                state.internalDrag.entries.some((ent) => getPaneEntryKey(ent) === targetRowKey);
-            if (!isSelfRow) {
-                targetRow.classList.add('row-drag-over');
-                const rowLoc = hoveredPane ? resolveRowDropTargetLocation(hoveredPane, targetRow) : null;
-                if (rowLoc) {
-                    hoverMode = (!isMixLocation(rowLoc) && !isBagLocation(rowLoc)) ? 'disk' : 'archive';
-                }
-            }
-            updateGhostAction();
-            return;
-        }
-
-        if (targetPaneId !== pane.id) {
-            targetPaneEl.classList.add('drag-drop-target');
-            if (hoveredPane && hoveredPane.location) {
-                hoverMode = (!isMixLocation(hoveredPane.location) && !isBagLocation(hoveredPane.location))
-                    ? 'disk'
-                    : 'archive';
+        if (outsideWindow) {
+            outsideWindow = false;
+            if (ghostEl) ghostEl.style.display = '';
+            if (wasProbingRemote) {
+                wasProbingRemote = false;
+                clearFileDropHover().catch(() => {});
             }
         }
-        updateGhostAction();
+
+        hoverMode = _paneUpdateDragHoverAt(ev.clientX, ev.clientY, {
+            ghostEl,
+            isDiskSource,
+            isCtrlHeld,
+            sourcePaneId: pane.id,
+            dragEntries: state.internalDrag ? state.internalDrag.entries : null,
+            isCrossWindow: false
+        });
     };
 
-    const onUp = (ev) => {
+    const onUp = async (ev) => {
+        if (finished || (ev.pointerId !== undefined && ev.pointerId !== pointerId)) return;
         const wasDragging = started;
         const dragData = state.internalDrag;
         const forceCopy = Boolean(ev.ctrlKey || isCtrlHeld);
+        const shouldClearRemote = wasProbingRemote;
+        const upOutside = ev.clientX < 0 || ev.clientX > window.innerWidth ||
+            ev.clientY < 0 || ev.clientY > window.innerHeight;
         state.internalDrag = null;
         cleanup();
 
@@ -1832,68 +2077,23 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
         window.addEventListener('click', blockClick, true);
         setTimeout(() => window.removeEventListener('click', blockClick, true), 0);
 
-        const hitEl = document.elementFromPoint(ev.clientX, ev.clientY);
-        if (!hitEl || !hitEl.closest) return;
-
-        // Dropped onto a tab pill
-        const tabEl = hitEl.closest('.chrome-tab[data-tab-id]');
-        if (tabEl) {
-            const tabId = tabEl.getAttribute('data-tab-id');
-            const targetTab = state.tabs.find((t) => t.id === tabId);
-            if (!targetTab) return;
-            if (targetTab.kind === 'search') {
-                handleInternalDropOnSearch(dragData, targetTab);
-            } else {
-                const targetPane = getActivePane(targetTab);
-                if (targetPane) {
-                    transferInternalDrag(dragData, targetPane, null, { forceCopy });
-                }
-            }
+        if (upOutside && (shouldClearRemote || getOtherAppWindows().length > 0)) {
+            await dispatchCrossWindowFileDrop(dragData, forceCopy);
             return;
         }
 
-        // Dropped onto Search Tab (Scope Chips Bar or results area)
-        const searchTabEl = hitEl.closest('.search-tab');
-        if (searchTabEl) {
-            const activeTab = getActiveTab();
-            if (activeTab && activeTab.kind === 'search') {
-                handleInternalDropOnSearch(dragData, activeTab);
-            }
-            return;
+        if (shouldClearRemote) {
+            clearFileDropHover().catch(() => {});
         }
 
-        // Dropped onto a subfolder/MIX row or onto a partner explorer pane
-        const targetPaneEl = hitEl.closest('.explorer-pane[data-pane-id]');
-        if (!targetPaneEl) return;
-
-        const targetPaneId = targetPaneEl.getAttribute('data-pane-id');
-        const targetPane = findPaneById(targetPaneId);
-        if (!targetPane) return;
-
-        const targetRow = hitEl.closest('tr[data-drop-container="1"]');
-        if (targetRow) {
-            const targetRowKey = targetRow.getAttribute('data-entry-key');
-            const isSelfRow =
-                targetPane.id === dragData.sourcePaneId &&
-                dragData.entries.some((ent) => getPaneEntryKey(ent) === targetRowKey);
-            if (isSelfRow) return;
-            const targetLoc = resolveRowDropTargetLocation(targetPane, targetRow);
-            if (targetLoc) {
-                transferInternalDrag(dragData, targetPane, targetLoc, { forceCopy });
-            }
-            return;
-        }
-
-        if (targetPane.id !== dragData.sourcePaneId) {
-            transferInternalDrag(dragData, targetPane, null, { forceCopy });
-        }
+        _paneCommitDragDropAt(ev.clientX, ev.clientY, dragData, { forceCopy, isCrossWindow: false });
     };
 
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('blur', onCancel);
 }
 
 function _paneUpdateFilterCount(pane, paneEl, visibleCount, totalCount) {
@@ -3293,6 +3493,332 @@ export function markMatchingPanesStale(rootKey, sourcePaneId = null, reason = 'e
         updateStatusBar();
     }
     return anyMarked;
+}
+
+function _paneAllUniqueExplorerPanes() {
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < state.tabs.length; i++) {
+        const tab = state.tabs[i];
+        if (!tab || tab.kind !== 'explorer') continue;
+        const candidates = [tab.leftPane, tab.rightPane, tab.savedSplitPane].filter(Boolean);
+        for (let j = 0; j < candidates.length; j++) {
+            const p = candidates[j];
+            if (seen.has(p.id)) continue;
+            seen.add(p.id);
+            out.push({ pane: p, tab });
+        }
+    }
+    return out;
+}
+
+function _paneChainMatchesIds(nestedChain, ids) {
+    const chain = Array.isArray(nestedChain) ? nestedChain : [];
+    const want = Array.isArray(ids) ? ids : [];
+    if (chain.length !== want.length) return false;
+    for (let i = 0; i < chain.length; i++) {
+        if ((Number(chain[i].id) >>> 0) !== (Number(want[i]) >>> 0)) return false;
+    }
+    return true;
+}
+
+function _paneMatchesRemovedPayload(pane, payload, normRoot) {
+    const loc = pane && pane.location;
+    if (!loc) return false;
+    const kind = String(payload.containerKind || '');
+    if (kind === 'dir') {
+        return !isMixLocation(loc) && !isBagLocation(loc) && locationRootKey(loc) === normRoot;
+    }
+    if (kind === 'mix') {
+        return isMixLocation(loc)
+            && locationRootKey(loc) === normRoot
+            && _paneChainMatchesIds(loc.nestedChain, payload.nestedChainIds);
+    }
+    if (kind === 'bag') {
+        if (!isBagLocation(loc)) return false;
+        const bagMatch = String(loc.bagName || '').toLowerCase() === String(payload.bagName || '').toLowerCase();
+        const idxMatch = String(loc.idxName || '').toLowerCase() === String(payload.idxName || '').toLowerCase();
+        if (!bagMatch || !idxMatch) return false;
+        const parent = loc.parent;
+        if (!parent || locationRootKey(parent) !== normRoot) return false;
+        if (isMixLocation(parent)) {
+            return _paneChainMatchesIds(parent.nestedChain, payload.nestedChainIds);
+        }
+        return !Array.isArray(payload.nestedChainIds) || payload.nestedChainIds.length === 0;
+    }
+    return false;
+}
+
+/**
+ * Surgically removes moved items from every matching source pane across all tabs
+ * in-place without triggering a full pane reload or table flicker.
+ */
+export function applyRemovedItemsToMatchingPanes(payload) {
+    if (!payload || !payload.rootKey) return false;
+    const normRoot = normalizePathKey(payload.rootKey);
+    if (!normRoot) return false;
+
+    const kind = String(payload.containerKind || '');
+    const removedIds = Array.isArray(payload.removedIds)
+        ? new Set(payload.removedIds.map((id) => Number(id) >>> 0))
+        : new Set();
+    const rawNames = Array.isArray(payload.removedNames) ? payload.removedNames : [];
+    const caseInsensitive = kind === 'bag' || normRoot.includes(':\\') || normRoot.startsWith('\\\\');
+    const removedNamesExact = new Set(rawNames.map((n) => String(n || '')));
+    const removedNamesLower = new Set(rawNames.map((n) => String(n || '').toLowerCase()));
+    if (removedIds.size === 0 && rawNames.length === 0) return false;
+
+    const newGen = Number.isFinite(Number(payload.generation)) ? Number(payload.generation) : 0;
+    const allPanes = _paneAllUniqueExplorerPanes();
+    const activeTab = getActiveTab();
+    const activePane = activeTab && activeTab.kind === 'explorer' ? getActivePane(activeTab) : null;
+    let anyChanged = false;
+    let activeSelectionAffected = false;
+
+    for (let i = 0; i < allPanes.length; i++) {
+        const { pane: p } = allPanes[i];
+        if (!_paneMatchesRemovedPayload(p, payload, normRoot)) continue;
+
+        const prevEntries = Array.isArray(p.entries) ? p.entries : [];
+        const removedKeys = new Set();
+        const nextEntries = [];
+
+        for (let k = 0; k < prevEntries.length; k++) {
+            const ent = prevEntries[k];
+            let matched = false;
+            if (kind === 'mix') {
+                matched = ent && ent.id !== null && ent.id !== undefined && removedIds.has(Number(ent.id) >>> 0);
+            } else if (ent && ent.name) {
+                matched = caseInsensitive
+                    ? removedNamesLower.has(String(ent.name).toLowerCase())
+                    : removedNamesExact.has(String(ent.name));
+            }
+            if (matched) {
+                removedKeys.add(getPaneEntryKey(ent));
+            } else {
+                nextEntries.push(ent);
+            }
+        }
+
+        const wasStale = Boolean(p.isStale);
+        p.isStale = false;
+        p.staleReason = null;
+        if (newGen > 0) {
+            p.generation = Math.max(Number(p.generation || 0), newGen);
+        }
+
+        if (removedKeys.size === 0 && !wasStale) continue;
+        anyChanged = true;
+
+        if (removedKeys.size > 0) {
+            p.entries = nextEntries;
+            if (p.mixMeta && Number.isFinite(Number(p.mixMeta.fileCount))) {
+                p.mixMeta.fileCount = Math.max(0, Number(p.mixMeta.fileCount) - removedKeys.size);
+            }
+            if (p.bagMeta && Number.isFinite(Number(p.bagMeta.soundCount))) {
+                p.bagMeta.soundCount = Math.max(0, Number(p.bagMeta.soundCount) - removedKeys.size);
+            }
+            removedKeys.forEach((rk) => {
+                if (p.selectedKeys.delete(rk) && activePane && p.id === activePane.id) {
+                    activeSelectionAffected = true;
+                }
+            });
+            if (p.focusedKey && removedKeys.has(p.focusedKey)) p.focusedKey = null;
+            if (p.lastClickedKey && removedKeys.has(p.lastClickedKey)) p.lastClickedKey = null;
+        }
+
+        const paneEl = getPaneDomElement(p.id);
+        if (paneEl) {
+            _paneSyncStaleBanner(p, paneEl);
+            if (removedKeys.size > 0) {
+                const tbody = paneEl.querySelector('.file-table tbody');
+                const wrap = paneEl.querySelector('.file-table-wrap');
+                if (tbody) {
+                    const rows = tbody.querySelectorAll('tr[data-entry-key]');
+                    let remainingVisible = 0;
+                    for (let r = 0; r < rows.length; r++) {
+                        const rowEl = rows[r];
+                        const rKey = rowEl.getAttribute('data-entry-key');
+                        if (removedKeys.has(rKey)) {
+                            rowEl.remove();
+                        } else {
+                            rowEl.setAttribute('data-entry-idx', String(remainingVisible));
+                            remainingVisible += 1;
+                        }
+                    }
+                    _paneUpdateFilterCount(p, paneEl, remainingVisible, p.entries.length);
+                    if (wrap && remainingVisible === 0 && !wrap.querySelector('.pane-empty-state')) {
+                        const hasFilter = !!(p.filter && p.filter.trim());
+                        const inMix = isMixLocation(p.location);
+                        const inBag = isBagLocation(p.location);
+                        const emptyEl = document.createElement('div');
+                        emptyEl.className = 'pane-empty-state';
+                        emptyEl.innerHTML = `
+                            <div class="pane-empty-icon">${hasFilter ? ICONS.filter : (inBag ? ICONS.bag : (inMix ? ICONS.mix : ICONS.folder))}</div>
+                            <div class="pane-empty-title">${escapeHtml(hasFilter ? t('pane_empty_filter_title') : (inBag ? t('bag_empty_title') : (inMix ? t('pane_empty_mix_title') : t('pane_empty_dir_title'))))}</div>
+                            <div class="pane-empty-sub">${escapeHtml(hasFilter ? t('pane_empty_filter_sub') : (inBag ? t('bag_empty_sub') : t('pane_empty_sub')))}</div>
+                        `;
+                        wrap.appendChild(emptyEl);
+                    }
+                }
+            }
+        }
+    }
+
+    if (anyChanged) {
+        renderTabs();
+        updateStatusBar();
+        updateToolbarState();
+        if (activeSelectionAffected && activePane) {
+            renderInspectorSlot(activePane);
+        }
+    }
+    return anyChanged;
+}
+
+async function _paneSilentRefresh(pane) {
+    if (!pane || !pane.location) return false;
+    const token = (_paneSilentRefreshTokens.get(pane.id) || 0) + 1;
+    _paneSilentRefreshTokens.set(pane.id, token);
+    const loadTokenAtStart = _paneLoadTokens.get(pane.id) || 0;
+    const reqLoc = cloneLocation(pane.location);
+
+    let res;
+    try {
+        res = await api.list_location({
+            location: reqLoc,
+            verifyChecksum: false
+        });
+    } catch (_) {
+        return false;
+    }
+
+    if (_paneSilentRefreshTokens.get(pane.id) !== token) return false;
+    if ((_paneLoadTokens.get(pane.id) || 0) !== loadTokenAtStart) return false;
+    if (!pane.location || !locationsEqual(pane.location, reqLoc)) return false;
+
+    const prevVisible = _paneGetSortedFilteredEntries(pane);
+    const prevVisibleKeys = prevVisible.map(getPaneEntryKey);
+    const prevByKey = new Map();
+    if (Array.isArray(pane.entries)) {
+        for (let i = 0; i < pane.entries.length; i++) {
+            prevByKey.set(getPaneEntryKey(pane.entries[i]), pane.entries[i]);
+        }
+    }
+
+    const nextRawEntries = Array.isArray(res.entries) ? res.entries : [];
+    pane.generation = Number(res.generation || pane.generation || 0);
+    pane.diskFreeBytes = res.diskFreeBytes ?? pane.diskFreeBytes;
+    pane.mixMeta = res.mixMeta || null;
+    pane.bagMeta = res.bagMeta || null;
+    pane.isStale = false;
+    pane.staleReason = null;
+
+    // Preserve object identities where keys match so bound row handlers stay fresh on metadata-only patches.
+    const mergedEntries = nextRawEntries.map((fresh) => {
+        const k = getPaneEntryKey(fresh);
+        const existing = prevByKey.get(k);
+        if (existing) {
+            Object.assign(existing, fresh);
+            return existing;
+        }
+        return fresh;
+    });
+    pane.entries = mergedEntries;
+
+    const validKeys = new Set(pane.entries.map(getPaneEntryKey));
+    let selectionChanged = false;
+    Array.from(pane.selectedKeys).forEach((k) => {
+        if (!validKeys.has(k)) {
+            pane.selectedKeys.delete(k);
+            selectionChanged = true;
+        }
+    });
+    if (pane.focusedKey && !validKeys.has(pane.focusedKey)) pane.focusedKey = null;
+    if (pane.lastClickedKey && !validKeys.has(pane.lastClickedKey)) pane.lastClickedKey = null;
+
+    const paneEl = getPaneDomElement(pane.id);
+    if (paneEl) {
+        _paneSyncStaleBanner(pane, paneEl);
+        const nextVisible = _paneGetSortedFilteredEntries(pane);
+        const sameOrder = nextVisible.length === prevVisibleKeys.length &&
+            nextVisible.every((e, idx) => getPaneEntryKey(e) === prevVisibleKeys[idx]);
+
+        if (sameOrder) {
+            // Fast path: patch only changed size/modified/offset cells in-place with zero flicker.
+            const tbody = paneEl.querySelector('.file-table tbody');
+            if (tbody) {
+                const rows = tbody.querySelectorAll('tr[data-entry-key]');
+                if (rows.length === nextVisible.length) {
+                    for (let i = 0; i < nextVisible.length; i++) {
+                        const ent = nextVisible[i];
+                        const rowEl = rows[i];
+                        const sizeCell = rowEl.querySelector('.col-size');
+                        if (sizeCell) {
+                            const nextSize = ent.isDir ? '—' : formatBytes(ent.size);
+                            if (sizeCell.textContent !== nextSize) sizeCell.textContent = nextSize;
+                        }
+                        const modCell = rowEl.querySelector('.col-modified');
+                        if (modCell) {
+                            const nextMod = formatDate(ent.modifiedMs);
+                            if (modCell.textContent !== nextMod) modCell.textContent = nextMod;
+                        }
+                        const offCell = rowEl.querySelector('.col-offset');
+                        if (offCell) {
+                            const nextOff = (ent.offset !== null && ent.offset !== undefined)
+                                ? `0x${Number(ent.offset).toString(16).toUpperCase().padStart(8, '0')}`
+                                : '';
+                            if (offCell.textContent !== nextOff) offCell.textContent = nextOff;
+                        }
+                    }
+                }
+            }
+        } else {
+            const activeTab = getActiveTab();
+            const wrap = paneEl.querySelector('.file-table-wrap');
+            const prevScroll = wrap ? wrap.scrollTop : pane.scrollTop;
+            _paneRenderTableRows(pane, paneEl, activeTab);
+            if (wrap) wrap.scrollTop = prevScroll;
+        }
+    }
+
+    renderTabs();
+    updateStatusBar();
+    updateToolbarState();
+    const curTab = getActiveTab();
+    if (selectionChanged && curTab && curTab.kind === 'explorer' && getActivePane(curTab) === pane) {
+        renderInspectorSlot(pane);
+    }
+    return true;
+}
+
+export function handleLocationStaleEvent(payload) {
+    if (!payload || !payload.rootKey) return false;
+    const reason = String(payload.reason || 'externalChange');
+    const sourcePaneId = payload.sourcePaneId || null;
+
+    // External disk/watcher modifications keep the safety stale banner.
+    if (reason === 'externalChange' || reason === 'staleGeneration') {
+        const marked = markMatchingPanesStale(payload.rootKey, sourcePaneId, reason);
+        if (marked) renderTabs();
+        return marked;
+    }
+
+    // Internal AME mutations silently sync matching sibling panes/tabs without flashing a stale banner.
+    const normRoot = normalizePathKey(payload.rootKey);
+    if (!normRoot) return false;
+    const allPanes = _paneAllUniqueExplorerPanes();
+    let anySynced = false;
+    for (let i = 0; i < allPanes.length; i++) {
+        const { pane: p } = allPanes[i];
+        if (!p.location) continue;
+        if (sourcePaneId && p.id === sourcePaneId) continue;
+        if (locationRootKey(p.location) === normRoot) {
+            anySynced = true;
+            _paneSilentRefresh(p);
+        }
+    }
+    return anySynced;
 }
 
 export function clearAllDragHighlights() {

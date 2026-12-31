@@ -45,6 +45,10 @@ pub struct PendingPipGeometry {
 /// Event name emitted whenever a watched folder or MIX archive becomes stale.
 pub const EVENT_LOCATION_STALE: &str = "ame://location-stale";
 
+/// Event name emitted when AME moves/removes specific entries from a folder, MIX, or BAG
+/// so every open tab and window can remove those rows in-place without reload flicker.
+pub const EVENT_ITEMS_REMOVED: &str = "ame://items-removed";
+
 /// Maximum concurrent decoded video sessions retained in RAM (oldest evicted on overflow).
 const MAX_VIDEO_SESSIONS: usize = 4;
 /// Maximum active `amemedia://` streaming tokens retained at once.
@@ -653,6 +657,24 @@ pub struct LocationStaleEvent {
     pub root_key: String,
     pub reason: String,
     pub source_pane_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemsRemovedEvent {
+    pub root_key: String,
+    pub container_kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nested_chain_ids: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bag_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idx_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_ids: Vec<u32>,
+    pub generation: u64,
 }
 
 /// Strips the Windows verbatim `\\?\` prefix so UI paths stay clean and readable.
@@ -1712,6 +1734,34 @@ impl AppState {
             Err(e) => e.into_inner(),
         };
         stamps.insert(root_key.to_string(), now);
+    }
+
+    /// Stamps internal echo suppression and increments generation for `root_key` without emitting
+    /// `"ame://location-stale"` (used when a surgical `"ame://items-removed"` event replaces it).
+    pub fn bump_generation_silent(&self, root_key: &str) -> u64 {
+        if root_key.is_empty() {
+            return 1;
+        }
+        self.stamp_internal_write(root_key);
+        let mut gens = match self.generations.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        let entry = gens.entry(root_key.to_string()).or_insert(1);
+        *entry = entry.saturating_add(1);
+        *entry
+    }
+
+    /// Broadcasts surgical item-removal details to all open windows so source panes update in-place.
+    pub fn emit_items_removed(&self, payload: ItemsRemovedEvent) {
+        if payload.root_key.is_empty()
+            || (payload.removed_names.is_empty() && payload.removed_ids.is_empty())
+        {
+            return;
+        }
+        if let Some(ref handle) = self.app_handle {
+            let _ = handle.emit(EVENT_ITEMS_REMOVED, payload);
+        }
     }
 
     /// Increments the generation for `root_key`, stamps internal echo suppression, and emits

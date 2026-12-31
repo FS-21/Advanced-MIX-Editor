@@ -720,7 +720,8 @@ export async function executeTransfer(items, destination, options = {}) {
             await reloadPane(targetPane);
         }
 
-        // Refresh any other visible pane in the active tab affected by the transfer (source or destination)
+        // Refresh any other visible pane in the active tab viewing the destination.
+        // Source panes of a Move (isCut) are updated surgically without reload flicker via ame://items-removed.
         const activeTab = getActiveTab();
         if (activeTab && activeTab.kind === 'explorer') {
             const visiblePanes = [
@@ -730,12 +731,8 @@ export async function executeTransfer(items, destination, options = {}) {
             for (let i = 0; i < visiblePanes.length; i++) {
                 const p = visiblePanes[i];
                 if (reloadedPanes.has(p) || !p.location) continue;
-                const matchesSource = isCut && (
-                    (sourcePaneId && p.id === sourcePaneId) ||
-                    (sourceLocation && locationsEqual(p.location, sourceLocation))
-                );
                 const matchesDest = locationsEqual(p.location, destination);
-                if (matchesSource || matchesDest) {
+                if (matchesDest) {
                     reloadedPanes.add(p);
                     await reloadPane(p);
                 }
@@ -951,8 +948,9 @@ export async function transferInternalDrag(dragData, targetPane, targetLocationO
     const destination = targetLocationOverride || (targetPane ? targetPane.location : null);
     if (!destination) return null;
 
+    const isCrossWindow = Boolean(options && options.isCrossWindow);
     // Ignore accidental drop onto the exact same pane without a subfolder/MIX row target
-    if (!targetLocationOverride && targetPane && dragData.sourcePaneId === targetPane.id) {
+    if (!isCrossWindow && !targetLocationOverride && targetPane && dragData.sourcePaneId === targetPane.id) {
         return null;
     }
 

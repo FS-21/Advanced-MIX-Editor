@@ -39,8 +39,8 @@
 
 /* Collapsible Right Inspector Slot (Future Previewers & Interactive Tools) */
 .inspector-drawer {
-    width: clamp(360px, 32vw, 440px);
-    min-width: 300px;
+    width: clamp(240px, 32vw, 440px);
+    min-width: 240px;
     max-width: 65%;
     flex-shrink: 0;
     background-color: var(--bg-panel);

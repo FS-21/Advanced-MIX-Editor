@@ -33,7 +33,7 @@ use crate::mix::{
     ChecksumReport, ConflictPolicy, ItemResolution, Location, MixGame, NestedMixStep,
     TransferResult,
 };
-use crate::state::{canonical_clean_path, normalize_root_key, AppState};
+use crate::state::{canonical_clean_path, normalize_root_key, AppState, ItemsRemovedEvent};
 
 const MAX_BAG_IMPORT_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -531,17 +531,22 @@ fn cleanup_cut_sources(
 
     // Delete moved disk files and prune source directories that became empty.
     if !skip_disk_cleanup && !disk_files.is_empty() {
-        let mut notify_dir_keys: BTreeSet<String> = BTreeSet::new();
+        let mut removed_by_parent: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut pruned_dir_keys: BTreeSet<String> = BTreeSet::new();
         for file_path in &disk_files {
             stamp_path_and_parent(state, file_path);
-            if let Some(parent) = file_path.parent() {
-                let pk = normalize_root_key(&parent.to_string_lossy());
-                if !pk.is_empty() {
-                    notify_dir_keys.insert(pk);
-                }
-            }
             match fs::remove_file(file_path) {
-                Ok(()) => {}
+                Ok(()) => {
+                    if let (Some(parent), Some(fname)) = (file_path.parent(), file_path.file_name()) {
+                        let pk = normalize_root_key(&parent.to_string_lossy());
+                        if !pk.is_empty() {
+                            removed_by_parent
+                                .entry(pk)
+                                .or_default()
+                                .push(fname.to_string_lossy().to_string());
+                        }
+                    }
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => {
                     return Err(AmeError::Io(format!(
@@ -555,19 +560,35 @@ fn cleanup_cut_sources(
         for dir in cut_source_dirs {
             stamp_path_and_parent(state, dir);
             if prune_empty_dirs_bottom_up(dir) {
-                if let Some(parent) = dir.parent() {
+                if let (Some(parent), Some(dname)) = (dir.parent(), dir.file_name()) {
                     let pk = normalize_root_key(&parent.to_string_lossy());
                     if !pk.is_empty() {
-                        notify_dir_keys.insert(pk);
+                        removed_by_parent
+                            .entry(pk)
+                            .or_default()
+                            .push(dname.to_string_lossy().to_string());
                     }
                 }
-            }
-            let dk = normalize_root_key(&dir.to_string_lossy());
-            if !dk.is_empty() {
-                notify_dir_keys.insert(dk);
+                let dk = normalize_root_key(&dir.to_string_lossy());
+                if !dk.is_empty() {
+                    pruned_dir_keys.insert(dk);
+                }
             }
         }
-        for dk in notify_dir_keys {
+        for (pk, removed_names) in removed_by_parent {
+            let new_gen = state.bump_generation_silent(&pk);
+            state.emit_items_removed(ItemsRemovedEvent {
+                root_key: pk,
+                container_kind: "dir".to_string(),
+                nested_chain_ids: Vec::new(),
+                bag_name: None,
+                idx_name: None,
+                removed_names,
+                removed_ids: Vec::new(),
+                generation: new_gen,
+            });
+        }
+        for dk in pruned_dir_keys {
             state.bump_and_notify(&dk, source_pane_id, "itemsMoved");
         }
     }
@@ -598,7 +619,25 @@ fn cleanup_cut_sources(
                 detail
             )));
         }
-        state.bump_and_notify_path(&src_root, source_pane_id, "itemsMoved");
+        let src_root_key = normalize_root_key(&src_root.to_string_lossy());
+        let new_gen = state.bump_generation_silent(&src_root_key);
+        let chain_ids: Vec<u32> = src_chain.iter().map(|s| s.id).collect();
+        state.emit_items_removed(ItemsRemovedEvent {
+            root_key: src_root_key.clone(),
+            container_kind: "mix".to_string(),
+            nested_chain_ids: chain_ids,
+            bag_name: None,
+            idx_name: None,
+            removed_names: Vec::new(),
+            removed_ids: ids,
+            generation: new_gen,
+        });
+        if let Some(parent) = src_root.parent() {
+            let parent_key = normalize_root_key(&parent.to_string_lossy());
+            if !parent_key.is_empty() && parent_key != src_root_key {
+                state.bump_and_notify(&parent_key, source_pane_id, "itemsMoved");
+            }
+        }
     }
 
     // Remove moved entries from source BAG banks in one batched repack per bank.
@@ -617,7 +656,40 @@ fn cleanup_cut_sources(
                 },
             )?;
         if deleted > 0 {
-            notify_parent_mutated(state, &src_parent, source_pane_id, "itemsMoved");
+            let (parent_root_key, parent_chain_ids) = match &src_parent {
+                Location::Dir { path } => (
+                    normalize_root_key(&canonical_clean_path(Path::new(path)).to_string_lossy()),
+                    Vec::new(),
+                ),
+                Location::Mix {
+                    root_path,
+                    nested_chain,
+                } => (
+                    normalize_root_key(&canonical_clean_path(Path::new(root_path)).to_string_lossy()),
+                    nested_chain.iter().map(|s| s.id).collect(),
+                ),
+                Location::Bag { .. } => (String::new(), Vec::new()),
+            };
+            let new_gen = state.bump_generation_silent(&parent_root_key);
+            state.emit_items_removed(ItemsRemovedEvent {
+                root_key: parent_root_key.clone(),
+                container_kind: "bag".to_string(),
+                nested_chain_ids: parent_chain_ids,
+                bag_name: Some(src_bag),
+                idx_name: Some(src_idx),
+                removed_names: entry_names,
+                removed_ids: Vec::new(),
+                generation: new_gen,
+            });
+            if let Location::Mix { root_path, .. } = &src_parent {
+                let clean_root = canonical_clean_path(Path::new(root_path));
+                if let Some(parent_dir) = clean_root.parent() {
+                    let pk = normalize_root_key(&parent_dir.to_string_lossy());
+                    if !pk.is_empty() && pk != parent_root_key {
+                        state.bump_and_notify(&pk, source_pane_id, "itemsMoved");
+                    }
+                }
+            }
         }
     }
 
@@ -894,26 +966,32 @@ pub(crate) fn transfer_items_core(
             let dest_key = normalize_root_key(&dest_dir.to_string_lossy());
             state.stamp_internal_write(&dest_key);
 
-            let mut source_notify_keys: BTreeSet<String> = BTreeSet::new();
+            let mut disk_source_meta: Vec<Option<(String, String, String, bool)>> =
+                Vec::with_capacity(items.len());
             let mut origins: Vec<CutSourceOrigin> = Vec::with_capacity(items.len());
             for item in &items {
                 match item {
                     TransferItem::Disk { path: src_p, .. } => {
                         let clean_src = canonical_clean_path(Path::new(src_p));
+                        let is_dir = clean_src.is_dir();
+                        let src_key = normalize_root_key(&clean_src.to_string_lossy());
+                        let parent_key = clean_src
+                            .parent()
+                            .map(|p| normalize_root_key(&p.to_string_lossy()))
+                            .unwrap_or_default();
+                        let fname = clean_src
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
                         if is_cut {
-                            let src_key = normalize_root_key(&clean_src.to_string_lossy());
                             if !src_key.is_empty() {
                                 state.stamp_internal_write(&src_key);
-                                source_notify_keys.insert(src_key);
                             }
-                            if let Some(parent) = clean_src.parent() {
-                                let pk = normalize_root_key(&parent.to_string_lossy());
-                                if !pk.is_empty() {
-                                    state.stamp_internal_write(&pk);
-                                    source_notify_keys.insert(pk);
-                                }
+                            if !parent_key.is_empty() {
+                                state.stamp_internal_write(&parent_key);
                             }
                         }
+                        disk_source_meta.push(Some((src_key, parent_key, fname, is_dir)));
                         origins.push(CutSourceOrigin::DiskFile(clean_src));
                     }
                     TransferItem::MixEntry {
@@ -922,6 +1000,7 @@ pub(crate) fn transfer_items_core(
                         entry_id,
                         ..
                     } => {
+                        disk_source_meta.push(None);
                         origins.push(CutSourceOrigin::MixEntry {
                             root_path: canonical_clean_path(Path::new(root_path)),
                             nested_chain: nested_chain.clone(),
@@ -935,6 +1014,7 @@ pub(crate) fn transfer_items_core(
                         entry_name,
                         ..
                     } => {
+                        disk_source_meta.push(None);
                         origins.push(CutSourceOrigin::BagEntry {
                             parent: (**parent).clone(),
                             bag_name: bag_name.clone(),
@@ -956,12 +1036,44 @@ pub(crate) fn transfer_items_core(
             if result.status == "ok" && result.transferred > 0 {
                 let reason = if is_cut { "itemsMoved" } else { "itemsCopied" };
                 state.bump_and_notify(&dest_key, source_pane_id.as_deref(), reason);
-                for sk in source_notify_keys {
-                    if sk != dest_key {
-                        state.bump_and_notify(&sk, source_pane_id.as_deref(), reason);
-                    }
-                }
                 if is_cut {
+                    let mut removed_by_parent: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                    let mut moved_dir_keys: BTreeSet<String> = BTreeSet::new();
+                    for &idx in &result.transferred_source_indices {
+                        if let Some(Some((src_key, parent_key, fname, is_dir))) =
+                            disk_source_meta.get(idx)
+                        {
+                            if !parent_key.is_empty() && !fname.is_empty() {
+                                removed_by_parent
+                                    .entry(parent_key.clone())
+                                    .or_default()
+                                    .push(fname.clone());
+                            }
+                            if *is_dir && !src_key.is_empty() {
+                                moved_dir_keys.insert(src_key.clone());
+                            }
+                        }
+                    }
+                    for (pk, removed_names) in removed_by_parent {
+                        if pk != dest_key {
+                            let new_gen = state.bump_generation_silent(&pk);
+                            state.emit_items_removed(ItemsRemovedEvent {
+                                root_key: pk,
+                                container_kind: "dir".to_string(),
+                                nested_chain_ids: Vec::new(),
+                                bag_name: None,
+                                idx_name: None,
+                                removed_names,
+                                removed_ids: Vec::new(),
+                                generation: new_gen,
+                            });
+                        }
+                    }
+                    for dk in moved_dir_keys {
+                        if dk != dest_key {
+                            state.bump_and_notify(&dk, source_pane_id.as_deref(), reason);
+                        }
+                    }
                     // Disk sources were already moved by `transfer_to_disk`; clean up archive sources only.
                     cleanup_cut_sources(
                         state,

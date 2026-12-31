@@ -1413,8 +1413,8 @@ function _uiBindInspectorResizer() {
             const delta = startX - moveEv.clientX;
             const wsEl = document.getElementById('workspace') || document.body;
             const wsWidth = wsEl ? wsEl.getBoundingClientRect().width : window.innerWidth;
-            const maxWidth = Math.max(360, Math.floor(wsWidth * 0.65));
-            const nextWidth = Math.min(maxWidth, Math.max(300, startWidth + delta));
+            const maxWidth = Math.max(240, Math.floor(wsWidth * 0.65));
+            const nextWidth = Math.min(maxWidth, Math.max(240, startWidth + delta));
             drawer.style.width = `${Math.round(nextWidth)}px`;
         };
 
@@ -1424,8 +1424,8 @@ function _uiBindInspectorResizer() {
             window.removeEventListener('mousemove', onMove);
             window.removeEventListener('mouseup', onUp);
             const finalWidth = Math.round(drawer.getBoundingClientRect().width);
-            if (Number.isFinite(finalWidth) && finalWidth >= 260) {
-                state.prefs.inspectorWidth = Math.min(1400, Math.max(260, finalWidth));
+            if (Number.isFinite(finalWidth) && finalWidth >= 240) {
+                state.prefs.inspectorWidth = Math.min(1400, Math.max(240, finalWidth));
                 savePersistedState();
             }
         };
@@ -1447,7 +1447,7 @@ function _uiSetDrawerOpenState(nextOpen, opts = {}) {
     }
 
     if (open) {
-        if (typeof state.prefs.inspectorWidth === 'number' && Number.isFinite(state.prefs.inspectorWidth) && state.prefs.inspectorWidth >= 260) {
+        if (typeof state.prefs.inspectorWidth === 'number' && Number.isFinite(state.prefs.inspectorWidth) && state.prefs.inspectorWidth >= 240) {
             drawer.style.width = `${Math.min(1400, Math.round(state.prefs.inspectorWidth))}px`;
         }
         _uiBindInspectorResizer();

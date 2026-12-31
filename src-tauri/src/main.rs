@@ -17,7 +17,7 @@ use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 use crate::config::WindowGeometry;
 
-const MIN_LOGICAL_WIDTH: f64 = 860.0;
+const MIN_LOGICAL_WIDTH: f64 = 640.0;
 const MIN_LOGICAL_HEIGHT: f64 = 560.0;
 const DEFAULT_MAX_LOGICAL_WIDTH: f64 = 1360.0;
 const DEFAULT_MAX_LOGICAL_HEIGHT: f64 = 860.0;
@@ -408,7 +408,7 @@ fn main() {
             commands::csf::csf_diff_against,
             commands::csf::csf_pick_import_file,
             commands::csf::csf_pick_export_file,
-            // Multi-window lifecycle, native PiP windows, tab transfer, merge, drop probing & task sync (15)
+            // Multi-window lifecycle, native PiP windows, tab transfer, merge, drop probing & task sync (17)
             commands::windows::get_window_label,
             commands::windows::take_window_bootstrap,
             commands::windows::list_app_windows,
@@ -417,6 +417,8 @@ fn main() {
             commands::windows::transfer_tabs_to_window,
             commands::windows::request_merge_all_windows,
             commands::windows::probe_tab_drop_target,
+            commands::windows::probe_file_drop_target,
+            commands::windows::dispatch_file_drop,
             commands::windows::create_pip_window,
             commands::windows::list_pip_windows,
             commands::windows::control_pip_window,

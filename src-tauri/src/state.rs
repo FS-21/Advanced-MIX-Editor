@@ -3410,8 +3410,10 @@ impl AppState {
         closed.retain(|(_, _, ts)| now.saturating_duration_since(*ts) <= Duration::from_secs(12));
     }
 
-    /// Moves a closed explorer window out of live tracking. Returns `true` when the close was
-    /// initiated by a tab merge/transfer (so its tabs are already owned by another window).
+    /// Moves a closed explorer window out of live tracking. Returns `true` when the window's
+    /// pinned tab(s) were retained in the short shutdown grace buffer (so closing remaining windows
+    /// right afterwards preserves pinned detached windows), or `false` when it was dropped
+    /// immediately (transfer/merge close or a window with no pinned tabs).
     pub fn handle_explorer_window_closed(
         &self,
         label: &str,
@@ -3427,12 +3429,19 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(label);
+        let mut retained_for_grace = false;
         if !was_transfer {
             if let Some(mut sess) = removed {
                 if final_geom.is_some() {
                     sess.window = final_geom;
                 }
-                if !sess.tabs.is_empty() {
+                let pinned_tabs: Vec<SavedTabSession> =
+                    sess.tabs.into_iter().filter(|t| t.pinned).collect();
+                if !pinned_tabs.is_empty() {
+                    sess.active_tab_index = sess
+                        .active_tab_index
+                        .min(pinned_tabs.len().saturating_sub(1));
+                    sess.tabs = pinned_tabs;
                     let now = Instant::now();
                     let mut closed = self
                         .recently_closed_windows
@@ -3443,10 +3452,11 @@ impl AppState {
                             && now.saturating_duration_since(*ts) <= Duration::from_secs(12)
                     });
                     closed.push((label.to_string(), sess, now));
+                    retained_for_grace = true;
                 }
             }
         }
-        was_transfer
+        retained_for_grace
     }
 
     /// Composes an authoritative multi-window `SessionState` from live explorer windows
@@ -4133,8 +4143,35 @@ mod tests {
         assert_eq!(sess.extra_windows[0].window, Some(geom_win2.clone()));
         assert_eq!(sess.extra_windows[0].tabs, vec![tab_win2.clone()]);
 
-        // Closing win-2 right before closing main preserves win-2 within the shutdown grace window.
-        assert!(!state.handle_explorer_window_closed("win-2", None));
+        let tab_unpinned = SavedTabSession {
+            pinned: false,
+            split_enabled: false,
+            split_ratio: 0.5,
+            active_pane_index: 0,
+            left_location: Location::Dir {
+                path: r"C:\Games\Temp".to_string(),
+            },
+            right_location: None,
+        };
+
+        // Closing a secondary window with NO pinned tabs must drop it immediately (never reopen it).
+        state.upsert_live_window_session(
+            "win-unpinned",
+            0,
+            vec![tab_unpinned.clone()],
+            Some(geom_win2.clone()),
+        );
+        assert!(!state.handle_explorer_window_closed("win-unpinned", None));
+
+        // Closing a secondary window WITH a pinned tab right before closing main retains only its
+        // pinned tab(s) within the shutdown grace window.
+        state.upsert_live_window_session(
+            "win-2",
+            0,
+            vec![tab_win2.clone(), tab_unpinned],
+            Some(geom_win2.clone()),
+        );
+        assert!(state.handle_explorer_window_closed("win-2", None));
         let (p_geom_exit, sess_exit) =
             state.compose_multi_window_session(&["main".to_string()], true);
         assert_eq!(p_geom_exit, Some(geom_main.clone()));
@@ -4142,10 +4179,10 @@ mod tests {
         assert_eq!(sess_exit.extra_windows.len(), 1);
         assert_eq!(sess_exit.extra_windows[0].tabs, vec![tab_win2.clone()]);
 
-        // Transfer-closing a window must NOT record it into recently_closed_windows (no duplicate restore).
+        // Transfer-closing a pinned window must NOT record it into recently_closed_windows (no duplicate restore).
         state.upsert_live_window_session("win-3", 0, vec![tab_win2.clone()], Some(geom_win2));
         state.mark_window_closing_for_transfer("win-3");
-        assert!(state.handle_explorer_window_closed("win-3", None));
+        assert!(!state.handle_explorer_window_closed("win-3", None));
         let (_, sess_after_merge) =
             state.compose_multi_window_session(&["main".to_string()], true);
         assert_eq!(sess_after_merge.extra_windows.len(), 1);

@@ -14,7 +14,7 @@ use crate::error::{AmeError, AmeResult};
 use crate::mix::Location;
 use crate::state::{is_pip_window_label, AppState, PipLiveGeometry, PipWindowRecord, WindowSummary};
 
-const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.10";
+const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.11";
 const DEFAULT_WINDOW_WIDTH_LOGICAL: f64 = 1180.0;
 const DEFAULT_WINDOW_HEIGHT_LOGICAL: f64 = 740.0;
 const MIN_WINDOW_WIDTH_LOGICAL: f64 = 700.0;
@@ -938,7 +938,7 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
         }
         WindowEvent::Destroyed => {
             let state = app_handle.state::<AppState>();
-            let was_transfer = state.handle_explorer_window_closed(&label, None);
+            let retained_for_grace = state.handle_explorer_window_closed(&label, None);
             if let Some(stale_target) = state.remove_window_state(&label) {
                 emit_drop_hover(&app_handle, &stale_target, false, Some(&label), None);
                 emit_file_drop_hover(&app_handle, &stale_target, false, Some(&label), 0.0, 0.0, None);
@@ -946,9 +946,9 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
             let remaining = explorer_window_count(&app_handle, Some(&label));
             broadcast_windows_changed(&app_handle, remaining);
 
-            // If this window closed after merging/transferring its tabs into another window,
-            // refresh the persisted multi-window session immediately so it is not restored again.
-            if was_transfer && remaining > 0 {
+            // If this closed window was not retained for shutdown grace (either merged via transfer
+            // or had no pinned tabs), immediately refresh the persisted session so it does not reopen.
+            if !retained_for_grace && remaining > 0 {
                 let live_labels: Vec<String> = app_handle
                     .webview_windows()
                     .keys()

@@ -8434,7 +8434,7 @@ async function _vxlvMountVplInspectorAsync(pane, entry, mountEl, initialTarget, 
 
             <div class="vple-toolbar">
                 <button type="button" class="media-btn btn-accent" data-vple-save data-tooltip="${escapeHtml(t('tt_txted_save'))}" disabled>${ICONS.save || ''}<span>${escapeHtml(t('txted_btn_save'))}</span></button>
-                <button type="button" class="media-btn" data-vple-save-as data-tooltip="${escapeHtml(t('tt_vple_save_as'))}">${ICONS.download || ''}<span>${escapeHtml(t('txted_btn_save_as'))}</span></button>
+                <button type="button" class="media-btn" data-vple-save-as data-tooltip="${escapeHtml(t('tt_vple_save_as'))}">${ICONS.saveAs || ''}<span>${escapeHtml(t('txted_btn_save_as'))}</span></button>
                 <button type="button" class="media-btn" data-vple-new data-tooltip="${escapeHtml(t('tt_vple_new'))}">${ICONS.plus || ''}<span>${escapeHtml(t('vple_btn_new'))}</span></button>
                 <button type="button" class="media-btn" data-vple-undo data-tooltip="${escapeHtml(t('tt_txted_undo'))}" disabled>${ICONS.undo || ''}</button>
                 <button type="button" class="media-btn" data-vple-redo data-tooltip="${escapeHtml(t('tt_txted_redo'))}" disabled>${ICONS.redo || ''}</button>

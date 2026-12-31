@@ -93,7 +93,6 @@ const _CSFV_CP1252_EXTRA_POINTS = new Set([
 // Crisp inline 24x24 SVG icons absent from shared ICONS
 const _CSFV_SVG = {
     save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>',
-    saveAs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"/><path d="M7 3v5h8V3"/><path d="M18 14v7"/><path d="M14.5 17.5h7"/></svg>',
     undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>',
     redo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>',
     importFile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>'
@@ -2221,7 +2220,7 @@ function _csfvBuildShellHtml(ctx) {
             <div class="csf-action-bar">
                 <button type="button" class="csf-btn csf-btn-accent" data-csfv-add data-tooltip="${escapeHtml(t('tt_csfv_add'))}">${ICONS.plus}<span>${escapeHtml(t('csfv_btn_add'))}</span></button>
                 <button type="button" class="csf-btn" data-csfv-save data-tooltip="${escapeHtml(t('tt_csfv_save'))}">${_CSFV_SVG.save}<span>${escapeHtml(t('csfv_btn_save'))}</span></button>
-                <button type="button" class="csf-btn" data-csfv-save-as data-tooltip="${escapeHtml(t('tt_csfv_save_as'))}">${_CSFV_SVG.saveAs}<span>${escapeHtml(t('csfv_btn_save_as'))}</span></button>
+                <button type="button" class="csf-btn" data-csfv-save-as data-tooltip="${escapeHtml(t('tt_csfv_save_as'))}">${ICONS.saveAs}<span>${escapeHtml(t('csfv_btn_save_as'))}</span></button>
                 <span class="csf-btn-sep"></span>
                 <button type="button" class="csf-btn csf-btn-icon" data-csfv-undo data-tooltip="${escapeHtml(t('tt_csfv_undo'))}" aria-label="${escapeHtml(t('csfv_btn_undo'))}">${_CSFV_SVG.undo}</button>
                 <button type="button" class="csf-btn csf-btn-icon" data-csfv-redo data-tooltip="${escapeHtml(t('tt_csfv_redo'))}" aria-label="${escapeHtml(t('csfv_btn_redo'))}">${_CSFV_SVG.redo}</button>

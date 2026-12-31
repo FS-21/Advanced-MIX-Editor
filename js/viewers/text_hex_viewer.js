@@ -73,7 +73,6 @@ const _THV_SYNTAX_MODES = ['auto', 'ini', 'plain'];
 
 // Crisp inline 24x24 SVG fallback for icons absent from shared ICONS
 const _THV_SVG = {
-    saveAs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"/><path d="M7 3v5h8V3"/><path d="M18 14v7"/><path d="M14.5 17.5h7"/></svg>',
     filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
     monitor: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
 };
@@ -1241,7 +1240,7 @@ function _thvBuildSurfaceHtml(inst, isModal) {
                         ${saveIcon}<span>${escapeHtml(t('txted_btn_save'))}</span>
                     </button>
                     <button type="button" class="ced-btn" data-thv-save-as data-tooltip="${escapeHtml(t('tt_txted_save_as'))}" aria-label="${escapeHtml(t('txted_btn_save_as'))}">
-                        ${_THV_SVG.saveAs}
+                        ${ICONS.saveAs}
                     </button>
                     <button type="button" class="ced-btn" data-thv-diff data-tooltip="${escapeHtml(t('tt_diff_toggle_text'))}" disabled>
                         ${ICONS.split || '±'}<span>${escapeHtml(t('diff_btn_label'))}</span>
@@ -3971,7 +3970,7 @@ async function _thvRenderHexViewer(pane, entry, mountEl, opts = {}) {
                         ${saveIcon}<span>${escapeHtml(t('txted_btn_save'))}</span>
                     </button>
                     <button type="button" class="ced-btn" data-hexed-save-as data-tooltip="${escapeHtml(t('tt_hexed_save_as'))}" aria-label="${escapeHtml(t('txted_btn_save_as'))}" disabled>
-                        ${_THV_SVG.saveAs}
+                        ${ICONS.saveAs}
                     </button>
                     <button type="button" class="ced-btn" data-hexed-diff data-tooltip="${escapeHtml(t('tt_diff_toggle_hex'))}" disabled>
                         ${ICONS.split || '±'}<span>${escapeHtml(t('diff_btn_label'))}</span>

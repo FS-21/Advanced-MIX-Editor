@@ -215,7 +215,6 @@ function _tmpvLandNameOnly(landId) {
 }
 
 const _TMPV_SVG = Object.freeze({
-    saveAs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7"/><path d="M7 3v5h8V3"/><path d="M18 14v7"/><path d="M14.5 17.5h7"/></svg>',
     clearExtra: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="1.5"/><line x1="14" y1="14" x2="21" y2="21"/><line x1="21" y1="14" x2="14" y2="21"/></svg>',
     bond: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
     grip: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="3.5" r="1.2"/><circle cx="10.5" cy="3.5" r="1.2"/><circle cx="5.5" cy="8" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="5.5" cy="12.5" r="1.2"/><circle cx="10.5" cy="12.5" r="1.2"/></svg>',
@@ -6417,7 +6416,7 @@ function _tmpvBuildSurfaceHtml(ctx) {
             <button type="button" class="tmpv-btn tmpv-btn-icon" data-tmpv-undo data-tooltip="${escapeHtml(t('tt_tmpv_undo'))}" aria-label="${escapeHtml(t('tmpv_btn_undo'))}" disabled>${ICONS.undo || ''}</button>
             <button type="button" class="tmpv-btn tmpv-btn-icon" data-tmpv-redo data-tooltip="${escapeHtml(t('tt_tmpv_redo'))}" aria-label="${escapeHtml(t('tmpv_btn_redo'))}" disabled>${ICONS.redo || ''}</button>
             <button type="button" class="tmpv-btn" data-tmpv-save data-tooltip="${escapeHtml(t('tt_tmpv_save'))}" disabled>${ICONS.save || ''}<span>${escapeHtml(t('tmpv_btn_save'))}</span></button>
-            <button type="button" class="tmpv-btn tmpv-btn-icon" data-tmpv-save-as data-tooltip="${escapeHtml(t('tt_tmpv_save_as'))}" aria-label="${escapeHtml(t('tmpv_btn_save_as'))}">${_TMPV_SVG.saveAs}</button>
+            <button type="button" class="tmpv-btn tmpv-btn-icon" data-tmpv-save-as data-tooltip="${escapeHtml(t('tt_tmpv_save_as'))}" aria-label="${escapeHtml(t('tmpv_btn_save_as'))}">${ICONS.saveAs}</button>
         </div>
     `;
 

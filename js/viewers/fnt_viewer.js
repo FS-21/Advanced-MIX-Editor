@@ -3126,7 +3126,7 @@ async function _fntvMountAsync(pane, entry, mountEl, target, opts, ctx) {
                 <div class="fnt-toolbar-group fnt-edit-save-group">
                     <span class="fnt-meta-pill is-warn" data-fnt-dirty-pill hidden>${escapeHtml(t('fnt_unsaved_badge'))}</span>
                     <button type="button" class="media-btn btn-accent" data-fnt-save disabled>${ICONS.check}<span>${escapeHtml(t('fnt_btn_save'))}</span></button>
-                    <button type="button" class="media-btn" data-fnt-save-as>${ICONS.download}<span>${escapeHtml(t('fnt_btn_save_as'))}</span></button>
+                    <button type="button" class="media-btn" data-fnt-save-as>${ICONS.saveAs}<span>${escapeHtml(t('fnt_btn_save_as'))}</span></button>
                 </div>
             </div>
 

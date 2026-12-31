@@ -67,10 +67,6 @@ const _AV_MAX_UNDO_BYTES = 128 * 1024 * 1024;
 const _AV_MAX_IPC_WAV_BYTES = 64 * 1024 * 1024;
 const _AV_BASE64_CHUNK_BYTES = 0x6000; // Multiple of 3 bytes to avoid intermediate padding
 
-const _AV_SVG = {
-    saveAs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v4"/><polyline points="7 3 7 8 15 8"/><path d="M7 21v-7h5"/><path d="M18 15v6"/><path d="M15 18h6"/></svg>'
-};
-
 const _avInstances = new WeakMap();
 const _avVolumeSyncs = new Set();
 let _avAudioCtx = null;
@@ -1144,7 +1140,7 @@ async function _avRenderAudioViewer(pane, entry, mountEl, opts = {}) {
                     <button type="button" class="av-edit-btn" data-av-redo disabled aria-label="${escapeHtml(t('av_btn_redo'))}" data-tooltip="${escapeHtml(t('tt_av_redo'))}">${ICONS.redo}</button>
                     <span class="av-edit-sep" aria-hidden="true"></span>
                     <button type="button" class="av-edit-btn" data-av-save disabled data-tooltip="${escapeHtml(t('tt_av_save'))}">${ICONS.save}<span>${escapeHtml(t('av_btn_save'))}</span></button>
-                    <button type="button" class="av-edit-btn" data-av-save-as data-tooltip="${escapeHtml(t('tt_av_save_as'))}">${_AV_SVG.saveAs}<span>${escapeHtml(t('av_btn_save_as'))}</span></button>
+                    <button type="button" class="av-edit-btn" data-av-save-as data-tooltip="${escapeHtml(t('tt_av_save_as'))}">${ICONS.saveAs}<span>${escapeHtml(t('av_btn_save_as'))}</span></button>
                 </div>
             </div>
             <div class="audio-transport-row">

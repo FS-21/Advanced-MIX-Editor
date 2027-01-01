@@ -14,7 +14,7 @@ use crate::error::{AmeError, AmeResult};
 use crate::mix::Location;
 use crate::state::{is_pip_window_label, AppState, PipLiveGeometry, PipWindowRecord, WindowSummary};
 
-const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.12";
+const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.13";
 const DEFAULT_WINDOW_WIDTH_LOGICAL: f64 = 1180.0;
 const DEFAULT_WINDOW_HEIGHT_LOGICAL: f64 = 740.0;
 const MIN_WINDOW_WIDTH_LOGICAL: f64 = 700.0;
@@ -173,6 +173,7 @@ struct FileDropCommitEvent {
     client_y: f64,
     drag_data: serde_json::Value,
     force_copy: bool,
+    show_drop_menu: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1599,6 +1600,7 @@ pub fn dispatch_file_drop(
     state: State<'_, AppState>,
     drag_data: serde_json::Value,
     force_copy: bool,
+    show_drop_menu: Option<bool>,
 ) -> AmeResult<FileDropDispatchResult> {
     let self_label = window.label();
     if let Some(prev) = state.clear_drop_hover_if_source(self_label) {
@@ -1652,6 +1654,7 @@ pub fn dispatch_file_drop(
         client_y,
         drag_data,
         force_copy,
+        show_drop_menu: show_drop_menu.unwrap_or(false),
     };
     let delivered = app
         .emit_to(next.as_str(), EVENT_FILE_DROP_COMMIT, payload)

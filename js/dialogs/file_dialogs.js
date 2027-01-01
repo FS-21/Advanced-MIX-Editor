@@ -156,7 +156,7 @@ export function showRenameDialog({ currentName = '', isMixEntry = false, isUnkno
    DUPLICATE DIALOG (SINGLE EDITABLE NAME & BATCH SUFFIX PREVIEW)
    ========================================================================== */
 
-export function showDuplicateDialog({ items = [], isMix = false } = {}) {
+export function showDuplicateDialog({ items = [], isMix = false, allowSameName = false } = {}) {
     const names = Array.isArray(items)
         ? items.map((it) => (typeof it === 'string' ? it : String(it.name || '')))
         : [];
@@ -192,7 +192,7 @@ export function showDuplicateDialog({ items = [], isMix = false } = {}) {
 
             const validate = () => {
                 const err = _dlgValidateFileName(input.value, { isMixEntry: isMix });
-                if (!err && input.value.trim().toLowerCase() === orig.toLowerCase()) {
+                if (!err && !allowSameName && input.value.trim().toLowerCase() === orig.toLowerCase()) {
                     errEl.textContent = t('dlg_dup_err_same_name');
                     btnOk.disabled = true;
                     return false;

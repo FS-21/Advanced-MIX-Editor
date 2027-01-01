@@ -507,7 +507,7 @@ export async function clearFileDropHover() {
     } catch (_) {}
 }
 
-export async function dispatchCrossWindowFileDrop(dragData, forceCopy = false) {
+export async function dispatchCrossWindowFileDrop(dragData, forceCopy = false, showDropMenu = false) {
     _wmIsFileProbing = false;
     if (!isNativeApp() || typeof api.dispatchFileDrop !== 'function' || !dragData) {
         return { delivered: false, targetLabel: null };
@@ -515,7 +515,8 @@ export async function dispatchCrossWindowFileDrop(dragData, forceCopy = false) {
     try {
         const res = await api.dispatchFileDrop({
             dragData,
-            forceCopy: Boolean(forceCopy)
+            forceCopy: Boolean(forceCopy),
+            showDropMenu: Boolean(showDropMenu)
         });
         if (!res || typeof res !== 'object') return { delivered: false, targetLabel: null };
         return {

@@ -1640,6 +1640,7 @@ function _uiPopulateMenuContainer(container, items, depth) {
         if (item.disabled) row.classList.add('disabled');
         if (item.danger) row.classList.add('context-menu-danger');
         if (item.checked) row.classList.add('checked');
+        if (item.bold) row.classList.add('context-menu-default');
         if (hasChildren) row.classList.add('has-submenu');
         if (item.tooltip) row.setAttribute('data-tooltip', item.tooltip);
 

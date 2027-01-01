@@ -949,8 +949,9 @@ export async function transferInternalDrag(dragData, targetPane, targetLocationO
     if (!destination) return null;
 
     const isCrossWindow = Boolean(options && options.isCrossWindow);
-    // Ignore accidental drop onto the exact same pane without a subfolder/MIX row target
-    if (!isCrossWindow && !targetLocationOverride && targetPane && dragData.sourcePaneId === targetPane.id) {
+    const mode = (options && (options.mode === 'copy' || options.mode === 'move')) ? options.mode : null;
+    // Ignore accidental left-drag drop onto the exact same pane without a subfolder/MIX row target
+    if (!mode && !isCrossWindow && !targetLocationOverride && targetPane && dragData.sourcePaneId === targetPane.id) {
         return null;
     }
 
@@ -966,8 +967,15 @@ export async function transferInternalDrag(dragData, targetPane, targetLocationO
         dragData.items.every((it) => it && it.kind === 'disk')
     );
     const isDiskDest = !_opsIsArchiveLocation(destination);
-    // Folder browsing drag-and-drop moves by default and copies when Ctrl is held; MIX/BAG always copies.
-    const isCut = isDiskSource && isDiskDest && !forceCopy;
+    // Explicit right-drag action overrides default; left-drag moves disk->disk (copies with Ctrl) and always copies for MIX/BAG.
+    let isCut;
+    if (mode === 'move') {
+        isCut = true;
+    } else if (mode === 'copy') {
+        isCut = false;
+    } else {
+        isCut = isDiskSource && isDiskDest && !forceCopy;
+    }
 
     if (isCut && dragData.sourceLocation && locationsEqual(dragData.sourceLocation, destination)) {
         return null;
@@ -979,6 +987,71 @@ export async function transferInternalDrag(dragData, targetPane, targetLocationO
 
     return executeTransfer(dragData.items, destination, {
         isCut,
+        targetPane,
+        sourceLocation: dragData.sourceLocation || null,
+        sourcePaneId: dragData.sourcePaneId || null,
+        knownDirPaths
+    });
+}
+
+export async function duplicateInternalDrag(dragData, targetPane, targetLocationOverride = null) {
+    if (!dragData || !Array.isArray(dragData.items) || dragData.items.length === 0) return null;
+    const destination = targetLocationOverride || (targetPane ? targetPane.location : null);
+    if (!destination) return null;
+
+    // Prevent dropping a folder/MIX onto itself
+    if (targetLocationOverride && dragData.sourceLocation && locationsEqual(dragData.sourceLocation, targetLocationOverride)) {
+        return null;
+    }
+
+    const isArchiveDest = _opsIsArchiveLocation(destination);
+    const isBagDest = isBagLocation(destination);
+    const isSameContainer = Boolean(dragData.sourceLocation && locationsEqual(dragData.sourceLocation, destination));
+
+    const knownDirPaths = (Array.isArray(dragData.entries) && dragData.sourceLocation && !_opsIsArchiveLocation(dragData.sourceLocation))
+        ? dragData.entries.filter((e) => e && e.isDir).map((e) => joinDiskPath(dragData.sourceLocation.path, e.name))
+        : null;
+
+    // Validate BAG audio-only compatibility before prompting for duplicate names
+    if (isBagDest) {
+        const dirKeySet = Array.isArray(knownDirPaths) && knownDirPaths.length > 0
+            ? new Set(knownDirPaths.map((p) => normalizePathKey(p)))
+            : null;
+        const badName = _opsFindFirstBagIncompatibleItem(dragData.items, dirKeySet);
+        if (badName) {
+            showNotification(t('op_bag_audio_only_error', { name: badName }), 'warning', 5000);
+            return null;
+        }
+    }
+
+    const hasEntries = Array.isArray(dragData.entries) && dragData.entries.length === dragData.items.length;
+    const dialogItems = dragData.items.map((it, idx) => {
+        const rawName = (hasEntries && dragData.entries[idx] && dragData.entries[idx].name)
+            ? String(dragData.entries[idx].name)
+            : (it.kind === 'disk' ? (basenameOfPath(it.path) || it.path) : String(it.entryName || ''));
+        const displayName = (it.kind === 'bagEntry' && !isBagDest && rawName && !/\.wav$/i.test(rawName))
+            ? `${rawName}.wav`
+            : rawName;
+        return { name: displayName };
+    });
+
+    const dlgRes = await showDuplicateDialog({
+        items: dialogItems,
+        isMix: isArchiveDest,
+        allowSameName: !isSameContainer
+    });
+    if (!dlgRes) return null;
+
+    const renamedItems = dragData.items.map((it, idx) => {
+        const baseName = dialogItems[idx] ? dialogItems[idx].name : '';
+        const targetName = (dlgRes.mode === 'single' && idx === 0)
+            ? String(dlgRes.newName || '').trim()
+            : _opsApplySuffix(baseName, String(dlgRes.suffix || '_copy'));
+        return Object.assign({}, it, { targetName });
+    });
+
+    return executeTransfer(renamedItems, destination, {
+        isCut: false,
         targetPane,
         sourceLocation: dragData.sourceLocation || null,
         sourcePaneId: dragData.sourcePaneId || null,

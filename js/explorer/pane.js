@@ -61,6 +61,7 @@ import {
     renameSelected,
     deleteSelected,
     transferInternalDrag,
+    duplicateInternalDrag,
     extractSelectedToFolder,
     extractArchiveToFolder
 } from './operations.js';
@@ -1680,9 +1681,9 @@ function _paneRenderTableRows(pane, paneEl, tab) {
             _paneOpenRowContextMenu(pane, e.clientX, e.clientY);
         });
 
-        // Pointer-based internal drag source (supports pointer capture across detached AME windows)
+        // Pointer-based internal drag source (left drag transfers, right drag opens Copy/Move/Duplicate menu)
         row.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0) return;
+            if (e.button !== 0 && e.button !== 2) return;
             _paneStartRowPointerDrag(e, pane, paneEl, tab, key, entry);
         });
     });
@@ -1709,28 +1710,136 @@ function _panePositionDragGhost(ghost, clientX, clientY) {
     ghost.style.top = `${Math.max(0, Math.round(y))}px`;
 }
 
-function _paneSetGhostActionState(ghostEl, { hoverMode = 'default', isDiskSource = false, isCtrlHeld = false } = {}) {
+function _paneSetGhostActionState(ghostEl, { hoverMode = 'default', isDiskSource = false, isCtrlHeld = false, isRightDrag = false } = {}) {
     if (!ghostEl) return;
     const actionEl = ghostEl.querySelector('[data-drag-action]');
     if (!actionEl) return;
     if (hoverMode === 'search') {
         actionEl.hidden = true;
+        actionEl.classList.remove('is-move', 'is-copy', 'is-menu');
+        document.body.classList.remove('ame-dragging-copy');
+        return;
+    }
+    if (isRightDrag) {
+        actionEl.hidden = false;
+        actionEl.textContent = t('pane_drag_action_menu');
         actionEl.classList.remove('is-move', 'is-copy');
+        actionEl.classList.add('is-menu');
         document.body.classList.remove('ame-dragging-copy');
         return;
     }
     const willMove = isDiskSource && hoverMode !== 'archive' && !isCtrlHeld;
     actionEl.hidden = false;
     actionEl.textContent = willMove ? t('pane_drag_action_move') : t('pane_drag_action_copy');
+    actionEl.classList.remove('is-menu');
     actionEl.classList.toggle('is-move', willMove);
     actionEl.classList.toggle('is-copy', !willMove);
     document.body.classList.toggle('ame-dragging-copy', !willMove);
+}
+
+function _paneSuppressNextContextMenu(timeoutMs = 250) {
+    let done = false;
+    const block = (ce) => {
+        if (done) return;
+        done = true;
+        ce.preventDefault();
+        ce.stopImmediatePropagation();
+        window.removeEventListener('contextmenu', block, true);
+    };
+    window.addEventListener('contextmenu', block, true);
+    setTimeout(() => {
+        if (!done) {
+            done = true;
+            window.removeEventListener('contextmenu', block, true);
+        }
+    }, timeoutMs);
+}
+
+function _paneOpenDragDropContextMenu(clientX, clientY, dragData, targetPane, targetLocationOverride = null, { isCrossWindow = false } = {}) {
+    const destination = targetLocationOverride || (targetPane ? targetPane.location : null);
+    if (!destination || !dragData || !Array.isArray(dragData.items) || dragData.items.length === 0) return false;
+
+    if (targetLocationOverride && dragData.sourceLocation && locationsEqual(dragData.sourceLocation, targetLocationOverride)) {
+        return false;
+    }
+
+    const isSameLocation = Boolean(dragData.sourceLocation && locationsEqual(dragData.sourceLocation, destination));
+    const isArchiveDest = isMixLocation(destination) || isBagLocation(destination);
+    const isDiskSource = Boolean(
+        dragData.sourceLocation &&
+        !isMixLocation(dragData.sourceLocation) &&
+        !isBagLocation(dragData.sourceLocation) &&
+        dragData.items.every((it) => it && it.kind === 'disk')
+    );
+    const defaultMove = isDiskSource && !isArchiveDest && !isSameLocation;
+    const allDraggedAreDirs = Array.isArray(dragData.entries) &&
+        dragData.entries.length > 0 &&
+        dragData.entries.every((e) => e && e.isDir);
+    const disableDuplicate = isArchiveDest && allDraggedAreDirs;
+
+    const items = [
+        {
+            label: t('drag_ctx_copy_here'),
+            icon: 'copy',
+            bold: !defaultMove,
+            onClick: () => transferInternalDrag(dragData, targetPane, targetLocationOverride, {
+                mode: 'copy',
+                isCrossWindow
+            })
+        },
+        {
+            label: t('drag_ctx_move_here'),
+            icon: 'cut',
+            disabled: isSameLocation,
+            bold: defaultMove,
+            onClick: () => transferInternalDrag(dragData, targetPane, targetLocationOverride, {
+                mode: 'move',
+                isCrossWindow
+            })
+        },
+        {
+            label: t('drag_ctx_duplicate_here'),
+            icon: 'duplicate',
+            disabled: disableDuplicate,
+            onClick: () => duplicateInternalDrag(dragData, targetPane, targetLocationOverride)
+        },
+        { type: 'separator' },
+        {
+            label: t('drag_ctx_cancel'),
+            icon: 'close',
+            onClick: () => {}
+        }
+    ];
+
+    showContextMenu(Math.round(clientX), Math.round(clientY), items);
+    return true;
+}
+
+function _paneOpenSearchDropContextMenu(clientX, clientY, dragData, targetTab) {
+    if (!dragData || !targetTab) return false;
+    const items = [
+        {
+            label: t('drag_ctx_add_to_search'),
+            icon: 'search',
+            bold: true,
+            onClick: () => handleInternalDropOnSearch(dragData, targetTab)
+        },
+        { type: 'separator' },
+        {
+            label: t('drag_ctx_cancel'),
+            icon: 'close',
+            onClick: () => {}
+        }
+    ];
+    showContextMenu(Math.round(clientX), Math.round(clientY), items);
+    return true;
 }
 
 function _paneUpdateDragHoverAt(clientX, clientY, {
     ghostEl = null,
     isDiskSource = false,
     isCtrlHeld = false,
+    isRightDrag = false,
     sourcePaneId = null,
     dragEntries = null,
     isCrossWindow = false
@@ -1742,7 +1851,7 @@ function _paneUpdateDragHoverAt(clientX, clientY, {
     const hitEl = document.elementFromPoint(clientX, clientY);
     if (!hitEl || !hitEl.closest) {
         cancelTabSpringLoad();
-        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
         return hoverMode;
     }
 
@@ -1760,7 +1869,7 @@ function _paneUpdateDragHoverAt(clientX, clientY, {
                 : 'archive';
         }
         scheduleTabSpringLoad(tabId);
-        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
         return hoverMode;
     }
 
@@ -1771,13 +1880,13 @@ function _paneUpdateDragHoverAt(clientX, clientY, {
         hoverMode = 'search';
         const sb = searchTabEl.querySelector('.scope-chips-bar');
         if (sb) sb.classList.add('drag-drop-target');
-        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
         return hoverMode;
     }
 
     const targetPaneEl = hitEl.closest('.explorer-pane[data-pane-id]');
     if (!targetPaneEl) {
-        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
         return hoverMode;
     }
 
@@ -1798,11 +1907,11 @@ function _paneUpdateDragHoverAt(clientX, clientY, {
                 hoverMode = (!isMixLocation(rowLoc) && !isBagLocation(rowLoc)) ? 'disk' : 'archive';
             }
         }
-        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+        _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
         return hoverMode;
     }
 
-    if (isCrossWindow || !sourcePaneId || targetPaneId !== sourcePaneId) {
+    if (isCrossWindow || isRightDrag || !sourcePaneId || targetPaneId !== sourcePaneId) {
         targetPaneEl.classList.add('drag-drop-target');
         if (hoveredPane && hoveredPane.location) {
             hoverMode = (!isMixLocation(hoveredPane.location) && !isBagLocation(hoveredPane.location))
@@ -1810,11 +1919,11 @@ function _paneUpdateDragHoverAt(clientX, clientY, {
                 : 'archive';
         }
     }
-    _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+    _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
     return hoverMode;
 }
 
-function _paneCommitDragDropAt(clientX, clientY, dragData, { forceCopy = false, isCrossWindow = false } = {}) {
+function _paneCommitDragDropAt(clientX, clientY, dragData, { forceCopy = false, isCrossWindow = false, showDropMenu = false } = {}) {
     if (!dragData) return false;
     const hitEl = document.elementFromPoint(clientX, clientY);
     if (!hitEl || !hitEl.closest) return false;
@@ -1826,10 +1935,16 @@ function _paneCommitDragDropAt(clientX, clientY, dragData, { forceCopy = false, 
         const targetTab = state.tabs.find((item) => item.id === tabId);
         if (!targetTab) return false;
         if (targetTab.kind === 'search') {
+            if (showDropMenu) {
+                return _paneOpenSearchDropContextMenu(clientX, clientY, dragData, targetTab);
+            }
             handleInternalDropOnSearch(dragData, targetTab);
         } else {
             const targetPane = getActivePane(targetTab);
             if (targetPane) {
+                if (showDropMenu) {
+                    return _paneOpenDragDropContextMenu(clientX, clientY, dragData, targetPane, null, { isCrossWindow });
+                }
                 transferInternalDrag(dragData, targetPane, null, { forceCopy, isCrossWindow });
             }
         }
@@ -1841,6 +1956,9 @@ function _paneCommitDragDropAt(clientX, clientY, dragData, { forceCopy = false, 
     if (searchTabEl) {
         const activeTab = getActiveTab();
         if (activeTab && activeTab.kind === 'search') {
+            if (showDropMenu) {
+                return _paneOpenSearchDropContextMenu(clientX, clientY, dragData, activeTab);
+            }
             handleInternalDropOnSearch(dragData, activeTab);
             return true;
         }
@@ -1865,13 +1983,19 @@ function _paneCommitDragDropAt(clientX, clientY, dragData, { forceCopy = false, 
         if (isSelfRow) return false;
         const targetLoc = resolveRowDropTargetLocation(targetPane, targetRow);
         if (targetLoc) {
+            if (showDropMenu) {
+                return _paneOpenDragDropContextMenu(clientX, clientY, dragData, targetPane, targetLoc, { isCrossWindow });
+            }
             transferInternalDrag(dragData, targetPane, targetLoc, { forceCopy, isCrossWindow });
             return true;
         }
         return false;
     }
 
-    if (isCrossWindow || targetPane.id !== dragData.sourcePaneId) {
+    if (isCrossWindow || showDropMenu || targetPane.id !== dragData.sourcePaneId) {
+        if (showDropMenu) {
+            return _paneOpenDragDropContextMenu(clientX, clientY, dragData, targetPane, null, { isCrossWindow });
+        }
         transferInternalDrag(dragData, targetPane, null, { forceCopy, isCrossWindow });
         return true;
     }
@@ -1913,6 +2037,7 @@ export function handleRemoteFileDropHover(payload) {
         ghostEl: _paneRemoteGhostEl,
         isDiskSource: Boolean(preview.isDiskSource),
         isCtrlHeld: Boolean(preview.ctrlHeld),
+        isRightDrag: Boolean(preview.isRightDrag),
         sourcePaneId: null,
         dragEntries: null,
         isCrossWindow: true
@@ -1924,9 +2049,14 @@ export function handleRemoteFileDropCommit(payload) {
     if (!payload || !payload.dragData) return;
     const cx = Number.isFinite(Number(payload.clientX)) ? Number(payload.clientX) : 0;
     const cy = Number.isFinite(Number(payload.clientY)) ? Number(payload.clientY) : 0;
+    const showDropMenu = Boolean(payload.showDropMenu);
+    if (showDropMenu) {
+        _paneSuppressNextContextMenu(80);
+    }
     _paneCommitDragDropAt(cx, cy, payload.dragData, {
         forceCopy: Boolean(payload.forceCopy),
-        isCrossWindow: true
+        isCrossWindow: true,
+        showDropMenu
     });
 }
 
@@ -1934,6 +2064,7 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
     const startX = downEv.clientX;
     const startY = downEv.clientY;
     const pointerId = downEv.pointerId;
+    const isRightDrag = downEv.button === 2;
     let started = false;
     let finished = false;
     let captured = false;
@@ -1954,7 +2085,8 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
         count: ghostCount,
         iconKey: ghostIconKey,
         isDiskSource,
-        ctrlHeld: isCtrlHeld
+        ctrlHeld: isCtrlHeld,
+        isRightDrag
     });
 
     const scheduleRemoteProbe = (forceNow = false) => {
@@ -2002,9 +2134,23 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
     const onCancel = (ev) => {
         if (ev && ev.pointerId !== undefined && ev.pointerId !== pointerId) return;
         if (finished) return;
+        const wasDragging = started;
         const shouldClearRemote = wasProbingRemote;
         state.internalDrag = null;
         cleanup();
+        if (isRightDrag && wasDragging) {
+            if (ev && ev.type === 'pointercancel') {
+                _paneSuppressNextContextMenu(250);
+            } else {
+                // Cancelled via Escape while right button is still held: swallow the contextmenu fired on release.
+                const onCancelledRelease = () => {
+                    window.removeEventListener('pointerup', onCancelledRelease, true);
+                    _paneSuppressNextContextMenu(250);
+                };
+                window.addEventListener('pointerup', onCancelledRelease, true);
+                setTimeout(() => window.removeEventListener('pointerup', onCancelledRelease, true), 8000);
+            }
+        }
         if (shouldClearRemote) {
             clearFileDropHover().catch(() => {});
         }
@@ -2022,7 +2168,7 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
             if (outsideWindow && wasProbingRemote) {
                 scheduleRemoteProbe(true);
             } else {
-                _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+                _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
             }
         }
     };
@@ -2033,7 +2179,7 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
             if (outsideWindow && wasProbingRemote) {
                 scheduleRemoteProbe(true);
             } else {
-                _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+                _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
             }
         }
     };
@@ -2107,7 +2253,7 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
             clearAllDragHighlights();
             cancelTabSpringLoad();
             _panePositionDragGhost(ghostEl, ev.clientX, ev.clientY);
-            _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld });
+            _paneSetGhostActionState(ghostEl, { hoverMode, isDiskSource, isCtrlHeld, isRightDrag });
             scheduleRemoteProbe(false);
             return;
         }
@@ -2125,6 +2271,7 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
             ghostEl,
             isDiskSource,
             isCtrlHeld,
+            isRightDrag,
             sourcePaneId: pane.id,
             dragEntries: state.internalDrag ? state.internalDrag.entries : null,
             isCrossWindow: false
@@ -2144,16 +2291,21 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
 
         if (!wasDragging || !dragData) return;
 
-        // Suppress trailing click event caused by pointer release
-        const blockClick = (ce) => {
-            ce.preventDefault();
-            ce.stopPropagation();
-        };
-        window.addEventListener('click', blockClick, true);
-        setTimeout(() => window.removeEventListener('click', blockClick, true), 0);
+        if (isRightDrag) {
+            // Suppress trailing OS/WebView2 contextmenu event caused by right-button release
+            _paneSuppressNextContextMenu(250);
+        } else {
+            // Suppress trailing click event caused by left-button release
+            const blockClick = (ce) => {
+                ce.preventDefault();
+                ce.stopPropagation();
+            };
+            window.addEventListener('click', blockClick, true);
+            setTimeout(() => window.removeEventListener('click', blockClick, true), 0);
+        }
 
         if (upOutside && (shouldClearRemote || getOtherAppWindows().length > 0)) {
-            await dispatchCrossWindowFileDrop(dragData, forceCopy);
+            await dispatchCrossWindowFileDrop(dragData, forceCopy, isRightDrag);
             return;
         }
 
@@ -2161,7 +2313,11 @@ function _paneStartRowPointerDrag(downEv, pane, paneEl, tab, key, entry) {
             clearFileDropHover().catch(() => {});
         }
 
-        _paneCommitDragDropAt(ev.clientX, ev.clientY, dragData, { forceCopy, isCrossWindow: false });
+        _paneCommitDragDropAt(ev.clientX, ev.clientY, dragData, {
+            forceCopy,
+            isCrossWindow: false,
+            showDropMenu: isRightDrag
+        });
     };
 
     window.addEventListener('pointermove', onMove);

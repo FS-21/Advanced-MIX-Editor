@@ -2640,10 +2640,11 @@ export const api = {
         return this.probeFileDropTarget(args);
     },
 
-    dispatchFileDrop({ dragData, forceCopy = false } = {}) {
+    dispatchFileDrop({ dragData, forceCopy = false, showDropMenu = false } = {}) {
         return _bridgeInvoke('dispatch_file_drop', {
             dragData,
-            forceCopy: !!forceCopy
+            forceCopy: !!forceCopy,
+            showDropMenu: !!showDropMenu
         });
     },
     dispatch_file_drop(args) {

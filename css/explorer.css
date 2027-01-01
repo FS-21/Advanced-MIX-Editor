@@ -823,6 +823,40 @@
     color: var(--accent);
 }
 
+.file-table col.col-check,
+.file-table th.col-check,
+.file-table td.col-check {
+    width: 28px;
+    padding: 0;
+    text-align: center;
+    vertical-align: middle;
+}
+
+.file-table thead th.col-check {
+    cursor: pointer;
+}
+
+.pane-check-all,
+.pane-row-check {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    vertical-align: middle;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.pane-row-check {
+    opacity: 0.48;
+    transition: opacity 0.1s ease;
+}
+
+.file-table tbody tr.file-row:hover .pane-row-check,
+.pane-row-check:checked,
+.pane-row-check:focus-visible {
+    opacity: 1;
+}
+
 .file-table col.col-name,
 .file-table th.col-name,
 .file-table td.col-name {

@@ -313,6 +313,7 @@ pub fn save_app_config(
         *guard = config.window.clone();
     }
 
+    state.stamp_config_write();
     let (saved, wrote_to_disk) =
         save_config_guarded(config, &state.config_revision, preserve_session)?;
 

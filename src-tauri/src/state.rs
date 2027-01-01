@@ -818,6 +818,7 @@ fn is_transient_ame_path(path: &Path) -> bool {
         if lower.contains(".ame-tmp")
             || lower.contains(".ame-bak")
             || lower.contains(".ame-write-test")
+            || lower.contains(".ini.tmp.")
         {
             return true;
         }
@@ -1744,6 +1745,23 @@ impl AppState {
             Err(e) => e.into_inner(),
         };
         stamps.insert(root_key.to_string(), now);
+    }
+
+    /// Suppresses OS directory watcher echo in the folder holding `Advanced-MIX-Editor.ini`
+    /// whenever AME itself updates its config file (prevents false Reload banners in the exe folder).
+    pub fn stamp_config_write(&self) {
+        let (cfg_path, _) = crate::config::resolve_config_location();
+        let clean = canonical_clean_path(&cfg_path);
+        let file_key = normalize_root_key(&clean.to_string_lossy());
+        if !file_key.is_empty() {
+            self.stamp_internal_write(&file_key);
+        }
+        if let Some(parent) = clean.parent() {
+            let parent_key = normalize_root_key(&parent.to_string_lossy());
+            if !parent_key.is_empty() && parent_key != file_key {
+                self.stamp_internal_write(&parent_key);
+            }
+        }
     }
 
     /// Stamps internal echo suppression and increments generation for `root_key` without emitting
@@ -3114,6 +3132,7 @@ impl AppState {
             return;
         };
         let clamped_size = crate::config::clamp_pip_logical_size(size[0], size[1]);
+        self.stamp_config_write();
         match crate::config::update_pip_window_geometry(canonical, Some(clamped_size), Some(placement)) {
             Ok(()) => {
                 self.pip_fallback_geometries

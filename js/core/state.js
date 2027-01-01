@@ -80,6 +80,7 @@ export const state = {
         showTypeBag: true,
         showIdHex: true,
         showOffset: false,
+        showCheckboxes: false,
         showInspector: true,
         inspectorWidth: null,
         sizeFormat: 'auto',
@@ -981,6 +982,7 @@ function _stateBuildConfigPayload() {
             showTypeBag: state.prefs.showTypeBag !== false,
             showIdHex: state.prefs.showIdHex !== false,
             showOffset: !!state.prefs.showOffset,
+            showCheckboxes: !!state.prefs.showCheckboxes,
             showInspector: state.prefs.showInspector !== false,
             inspectorWidth: (typeof state.prefs.inspectorWidth === 'number' && Number.isFinite(state.prefs.inspectorWidth))
                 ? Math.min(1400, Math.max(260, Math.round(state.prefs.inspectorWidth)))
@@ -1143,6 +1145,7 @@ function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
         else if (legacyType !== null) state.prefs.showTypeBag = legacyType;
         if (typeof cfg.prefs.showIdHex === 'boolean') state.prefs.showIdHex = cfg.prefs.showIdHex;
         if (typeof cfg.prefs.showOffset === 'boolean') state.prefs.showOffset = cfg.prefs.showOffset;
+        if (typeof cfg.prefs.showCheckboxes === 'boolean') state.prefs.showCheckboxes = cfg.prefs.showCheckboxes;
         if (typeof cfg.prefs.showInspector === 'boolean') state.prefs.showInspector = cfg.prefs.showInspector;
         if (typeof cfg.prefs.inspectorWidth === 'number' && Number.isFinite(cfg.prefs.inspectorWidth) && cfg.prefs.inspectorWidth >= 260 && cfg.prefs.inspectorWidth <= 1400) {
             state.prefs.inspectorWidth = Math.round(cfg.prefs.inspectorWidth);
@@ -1540,7 +1543,20 @@ export function applyExternalConfigUpdate(cfg) {
     return { applied: true, languageChanged: !!res.languageChanged };
 }
 
-function _stateRunSerializedSave() {
+let _stateLastSavedSig = null;
+
+function _stateComputePayloadSig(payload) {
+    if (!payload || typeof payload !== 'object') return '';
+    try {
+        const clone = Object.assign({}, payload);
+        delete clone.revision;
+        return JSON.stringify(clone);
+    } catch (_) {
+        return '';
+    }
+}
+
+function _stateRunSerializedSave(forceSend = false) {
     if (_stateSaveInFlight) {
         _stateSaveQueued = true;
         return new Promise((resolve) => {
@@ -1551,28 +1567,36 @@ function _stateRunSerializedSave() {
     const run = async () => {
         try {
             let keepGoing = true;
+            let forceThisPass = Boolean(forceSend);
             while (keepGoing) {
                 _stateSaveQueued = false;
                 const batchResolvers = _stateSaveQueuedResolvers;
                 _stateSaveQueuedResolvers = [];
 
                 const payload = _stateBuildConfigPayload();
-                try {
-                    const savedCfg = await api.saveAppConfig(payload);
-                    if (savedCfg && typeof savedCfg === 'object') {
-                        const nextRev = Number(savedCfg.revision);
-                        if (Number.isFinite(nextRev) && nextRev > _stateConfigRevision) {
-                            _stateConfigRevision = Math.floor(nextRev);
-                        }
-                        if (savedCfg.staleMerged && !_stateSaveQueued) {
-                            const res = _stateApplyConfigObject(savedCfg, { applySession: false });
-                            if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
-                                window.dispatchEvent(new CustomEvent('ame:external-config-applied', { detail: res }));
+                const sig = _stateComputePayloadSig(payload);
+                const shouldSkip = !forceThisPass && sig && _stateLastSavedSig === sig;
+                forceThisPass = false;
+
+                if (!shouldSkip) {
+                    try {
+                        const savedCfg = await api.saveAppConfig(payload);
+                        if (sig) _stateLastSavedSig = sig;
+                        if (savedCfg && typeof savedCfg === 'object') {
+                            const nextRev = Number(savedCfg.revision);
+                            if (Number.isFinite(nextRev) && nextRev > _stateConfigRevision) {
+                                _stateConfigRevision = Math.floor(nextRev);
+                            }
+                            if (savedCfg.staleMerged && !_stateSaveQueued) {
+                                const res = _stateApplyConfigObject(savedCfg, { applySession: false });
+                                if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+                                    window.dispatchEvent(new CustomEvent('ame:external-config-applied', { detail: res }));
+                                }
                             }
                         }
+                    } catch (err) {
+                        console.warn('[state] Failed to save Advanced-MIX-Editor.ini:', err);
                     }
-                } catch (err) {
-                    console.warn('[state] Failed to save Advanced-MIX-Editor.ini:', err);
                 }
 
                 for (let i = 0; i < batchResolvers.length; i++) {
@@ -1595,9 +1619,9 @@ export function savePersistedState(immediate = false) {
         return Promise.resolve();
     }
 
-    const flush = () => {
+    const flush = (forceSend = false) => {
         _stateSaveTimer = null;
-        return _stateRunSerializedSave();
+        return _stateRunSerializedSave(forceSend);
     };
 
     if (_stateSaveTimer) {
@@ -1606,9 +1630,9 @@ export function savePersistedState(immediate = false) {
     }
 
     if (immediate) {
-        return flush();
+        return flush(true);
     }
-    _stateSaveTimer = setTimeout(flush, 200);
+    _stateSaveTimer = setTimeout(() => flush(false), 1500);
     return Promise.resolve();
 }
 

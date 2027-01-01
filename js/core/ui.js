@@ -1137,9 +1137,9 @@ export function updateToolbarState() {
         'toggle-col-type-bag': true,
         'toggle-col-id': true,
         'toggle-col-offset': true,
+        'toggle-col-checkboxes': true,
         'reload-pane': isExplorer && hasLocation,
         'reload-all': state.tabs.some((t) => t.kind === 'explorer'),
-        'toggle-splash': true,
         'pip-cascade': hasOpenPip,
         'pip-tile': hasOpenPip,
         'pip-minimize-all': hasOpenPip,
@@ -1163,7 +1163,7 @@ export function updateToolbarState() {
         'toggle-col-type-bag': state.prefs.showTypeBag !== false,
         'toggle-col-id': state.prefs.showIdHex !== false,
         'toggle-col-offset': !!state.prefs.showOffset,
-        'toggle-splash': state.prefs.showSplash !== false
+        'toggle-col-checkboxes': !!state.prefs.showCheckboxes
     };
 
     document.querySelectorAll('#quickToolbar [data-action]').forEach((btn) => {

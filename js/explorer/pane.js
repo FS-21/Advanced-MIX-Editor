@@ -1204,6 +1204,16 @@ function _paneOpenColumnHeaderMenu(x, y, pane = null) {
                 updateToolbarState();
             }
         },
+        {
+            label: t('col_ctx_show_checkboxes'),
+            icon: state.prefs.showCheckboxes ? 'check' : null,
+            onClick: () => {
+                state.prefs.showCheckboxes = !state.prefs.showCheckboxes;
+                savePersistedState();
+                refreshActivePanesDom();
+                updateToolbarState();
+            }
+        },
         { type: 'separator' },
         {
             label: t('col_ctx_reset_order'),
@@ -1356,9 +1366,14 @@ function _paneRenderTableArea(pane, paneEl, tab) {
     }
 
     const cols = _paneGetColumns(pane);
-    const colgroupHtml = cols.map((c) => `<col class="${c.cls}">`).join('');
+    const showChecks = Boolean(state.prefs && state.prefs.showCheckboxes);
+    const checkColHtml = showChecks ? '<col class="col-check">' : '';
+    const checkThHtml = showChecks
+        ? `<th class="col-check" data-tooltip="${escapeHtml(t('tt_pane_check_all'))}"><input type="checkbox" class="pane-check-all" tabindex="-1" aria-label="${escapeHtml(t('aria_pane_check_all'))}"></th>`
+        : '';
+    const colgroupHtml = checkColHtml + cols.map((c) => `<col class="${c.cls}">`).join('');
     const colDragTip = escapeHtml(t('tt_col_header_drag'));
-    const theadHtml = cols
+    const theadHtml = checkThHtml + cols
         .map((c) => {
             const isSorted = pane.sortBy === c.id;
             const arrow = isSorted ? `<span class="sort-indicator">${pane.sortDir === 'desc' ? '▼' : '▲'}</span>` : '';
@@ -1375,6 +1390,28 @@ function _paneRenderTableArea(pane, paneEl, tab) {
     `;
 
     const theadRow = wrap.querySelector('thead tr');
+    const checkAllTh = wrap.querySelector('thead th.col-check');
+    if (checkAllTh) {
+        const checkAllInput = checkAllTh.querySelector('.pane-check-all');
+        checkAllTh.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            _paneActivateForTab(pane, tab);
+            _paneOpenColumnHeaderMenu(e.clientX, e.clientY, pane);
+        });
+        checkAllTh.addEventListener('click', (e) => {
+            e.stopPropagation();
+            _paneActivateForTab(pane, tab);
+            const vis = _paneGetSortedFilteredEntries(pane);
+            const allSelected = vis.length > 0 && vis.every((ent) => pane.selectedKeys.has(getPaneEntryKey(ent)));
+            if (allSelected) {
+                deselectAllInPane(pane);
+            } else {
+                selectAllInPane(pane);
+            }
+            if (checkAllInput) checkAllInput.blur();
+        });
+    }
     wrap.querySelectorAll('thead th[data-sort-col]').forEach((th) => {
         const colId = th.getAttribute('data-sort-col');
         th.addEventListener('mousedown', (e) => {
@@ -1416,6 +1453,7 @@ function _paneRenderTableRows(pane, paneEl, tab) {
     const totalCount = Array.isArray(pane.entries) ? pane.entries.length : 0;
     const entries = _paneGetSortedFilteredEntries(pane);
     const cols = _paneGetColumns(pane);
+    const showChecks = Boolean(state.prefs && state.prefs.showCheckboxes);
     const inMix = isMixLocation(pane.location);
     const inBag = isBagLocation(pane.location);
 
@@ -1425,7 +1463,8 @@ function _paneRenderTableRows(pane, paneEl, tab) {
 
     // Pinned parent ".." row whenever parentLocation exists (follows column order cleanly)
     if (pane.parentLocation) {
-        const parentCells = cols.map((c) => {
+        const parentCheckCell = showChecks ? '<td class="col-check"></td>' : '';
+        const parentCells = parentCheckCell + cols.map((c) => {
             if (c.id === 'name') {
                 return `
                     <td class="col-name">
@@ -1479,6 +1518,11 @@ function _paneRenderTableRows(pane, paneEl, tab) {
         const lmdTipAttr = isLmd ? ` data-tooltip="${escapeHtml(t('pane_chip_lmd_tip'))}"` : '';
 
         const cells = [];
+        if (showChecks) {
+            cells.push(
+                `<td class="col-check"><input type="checkbox" class="pane-row-check" tabindex="-1"${isSel ? ' checked' : ''} aria-label="${escapeHtml(e.name)}"></td>`
+            );
+        }
         for (let c = 0; c < cols.length; c++) {
             const colId = cols[c].id;
             if (colId === 'name') {
@@ -1574,6 +1618,36 @@ function _paneRenderTableRows(pane, paneEl, tab) {
         const entry = entryByKey.get(key);
         if (!entry) return;
 
+        const checkCell = row.querySelector('td.col-check');
+        if (checkCell) {
+            checkCell.addEventListener('pointerdown', (e) => {
+                e.stopPropagation();
+            });
+            checkCell.addEventListener('dblclick', (e) => {
+                e.stopPropagation();
+            });
+            checkCell.addEventListener('click', (e) => {
+                e.stopPropagation();
+                _paneActivateForTab(pane, tab);
+                const visibleNow = _paneGetSortedFilteredEntries(pane);
+                if (e.shiftKey && pane.lastClickedKey) {
+                    _paneHandleRowClick(pane, paneEl, visibleNow, entry, { ctrlKey: true, shiftKey: true });
+                } else {
+                    if (pane.selectedKeys.has(key)) {
+                        pane.selectedKeys.delete(key);
+                    } else {
+                        pane.selectedKeys.add(key);
+                    }
+                    pane.lastClickedKey = key;
+                    pane.focusedKey = key;
+                    _paneSyncRowSelectionClasses(pane, paneEl);
+                    updateStatusBar();
+                    updateToolbarState();
+                    renderInspectorSlot(pane);
+                }
+            });
+        }
+
         row.addEventListener('click', (e) => {
             e.stopPropagation();
             _paneActivateForTab(pane, tab);
@@ -1613,6 +1687,7 @@ function _paneRenderTableRows(pane, paneEl, tab) {
         });
     });
 
+    _paneSyncHeaderCheckbox(pane, paneEl);
     refreshTooltips(tbody);
 }
 
@@ -2152,13 +2227,40 @@ function _paneHandleRowClick(pane, paneEl, visibleEntries, entry, e) {
     renderInspectorSlot(pane);
 }
 
+function _paneSyncHeaderCheckbox(pane, paneEl) {
+    if (!paneEl) return;
+    const master = paneEl.querySelector('thead .pane-check-all');
+    if (!master) return;
+    const rows = paneEl.querySelectorAll('tbody tr[data-entry-key]');
+    const total = rows.length;
+    if (total === 0) {
+        master.checked = false;
+        master.indeterminate = false;
+        master.disabled = true;
+        return;
+    }
+    master.disabled = false;
+    let checkedCount = 0;
+    for (let i = 0; i < total; i++) {
+        if (pane.selectedKeys.has(rows[i].getAttribute('data-entry-key'))) {
+            checkedCount += 1;
+        }
+    }
+    master.checked = checkedCount === total;
+    master.indeterminate = checkedCount > 0 && checkedCount < total;
+}
+
 function _paneSyncRowSelectionClasses(pane, paneEl) {
     if (!paneEl) return;
     paneEl.querySelectorAll('tr[data-entry-key]').forEach((row) => {
         const key = row.getAttribute('data-entry-key');
-        row.classList.toggle('selected', pane.selectedKeys.has(key));
+        const isSel = pane.selectedKeys.has(key);
+        row.classList.toggle('selected', isSel);
         row.classList.toggle('focused', pane.focusedKey === key);
+        const cb = row.querySelector('.pane-row-check');
+        if (cb && cb.checked !== isSel) cb.checked = isSel;
     });
+    _paneSyncHeaderCheckbox(pane, paneEl);
 }
 
 /* ==========================================================================
@@ -3345,7 +3447,8 @@ export async function reloadPane(pane, options = {}) {
         preserveScroll: !options.selectName && options.selectId === undefined,
         selectName: options.selectName || null,
         selectId: options.selectId,
-        verifyChecksum: !!options.verifyChecksum
+        verifyChecksum: !!options.verifyChecksum,
+        skipPersist: true
     });
 }
 
@@ -3647,6 +3750,7 @@ export function applyRemovedItemsToMatchingPanes(payload) {
                         }
                     }
                     _paneUpdateFilterCount(p, paneEl, remainingVisible, p.entries.length);
+                    _paneSyncHeaderCheckbox(p, paneEl);
                     if (wrap && remainingVisible === 0 && !wrap.querySelector('.pane-empty-state')) {
                         const hasFilter = !!(p.filter && p.filter.trim());
                         const inMix = isMixLocation(p.location);

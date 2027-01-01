@@ -670,6 +670,7 @@ pub(crate) fn save_tracked_window_geometry(state: &AppState) {
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     if let Some(win) = geom {
+        state.stamp_config_write();
         let _ = crate::config::update_window_geometry(win);
     }
 }

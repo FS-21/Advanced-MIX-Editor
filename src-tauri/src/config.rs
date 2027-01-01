@@ -471,6 +471,8 @@ pub struct AppPrefs {
     pub show_id_hex: bool,
     #[serde(default)]
     pub show_offset: bool,
+    #[serde(default)]
+    pub show_checkboxes: bool,
     #[serde(default = "default_true")]
     pub show_inspector: bool,
     #[serde(default)]
@@ -678,6 +680,7 @@ impl Default for AppPrefs {
             show_type_bag: true,
             show_id_hex: true,
             show_offset: false,
+            show_checkboxes: false,
             show_inspector: true,
             inspector_width: None,
             size_format: "auto".to_string(),
@@ -1392,26 +1395,33 @@ fn fallback_config_path() -> PathBuf {
         .join(INI_FILE_NAME)
 }
 
+static RESOLVED_CONFIG_LOCATION: OnceLock<(PathBuf, bool)> = OnceLock::new();
+
 /// Resolves the authoritative INI path and whether portable mode is active.
 /// Portable default: `<exe_dir>/Advanced-MIX-Editor.ini` whenever writable.
 /// Fallback: `%APPDATA%\FS-21\Advanced-MIX-Editor\Advanced-MIX-Editor.ini` (or XDG on Linux).
+/// Cached once per process so repeated reads/saves never re-probe the filesystem.
 pub fn resolve_config_location() -> (PathBuf, bool) {
-    if let Ok(exe_path) = std::env::current_exe() {
-        let clean_exe = strip_verbatim_prefix(&exe_path);
-        if let Some(exe_dir) = clean_exe.parent() {
-            let portable_ini = exe_dir.join(INI_FILE_NAME);
-            if portable_ini.exists() {
-                if file_is_writable(&portable_ini) {
-                    return (portable_ini, true);
+    RESOLVED_CONFIG_LOCATION
+        .get_or_init(|| {
+            if let Ok(exe_path) = std::env::current_exe() {
+                let clean_exe = strip_verbatim_prefix(&exe_path);
+                if let Some(exe_dir) = clean_exe.parent() {
+                    let portable_ini = exe_dir.join(INI_FILE_NAME);
+                    if portable_ini.exists() {
+                        if file_is_writable(&portable_ini) {
+                            return (portable_ini, true);
+                        }
+                    } else if dir_is_writable(exe_dir) {
+                        return (portable_ini, true);
+                    }
                 }
-            } else if dir_is_writable(exe_dir) {
-                return (portable_ini, true);
             }
-        }
-    }
 
-    let fb = strip_verbatim_prefix(&fallback_config_path());
-    (fb, false)
+            let fb = strip_verbatim_prefix(&fallback_config_path());
+            (fb, false)
+        })
+        .clone()
 }
 
 fn sanitize_ini_value(s: &str) -> String {
@@ -1550,6 +1560,10 @@ pub fn serialize_ini(config: &AppConfig) -> String {
     out.push_str(&format!("ShowTypeBag={}\n", config.prefs.show_type_bag));
     out.push_str(&format!("ShowIdHex={}\n", config.prefs.show_id_hex));
     out.push_str(&format!("ShowOffset={}\n", config.prefs.show_offset));
+    out.push_str(&format!(
+        "ShowCheckboxes={}\n",
+        config.prefs.show_checkboxes
+    ));
     out.push_str(&format!("ShowInspector={}\n", config.prefs.show_inspector));
     if let Some(w) = config.prefs.inspector_width {
         out.push_str(&format!("InspectorWidth={}\n", w.clamp(260, 1400)));
@@ -2097,6 +2111,7 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                 }
                 "ShowIdHex" => cfg.prefs.show_id_hex = parse_bool(v, true),
                 "ShowOffset" => cfg.prefs.show_offset = parse_bool(v, false),
+                "ShowCheckboxes" => cfg.prefs.show_checkboxes = parse_bool(v, false),
                 "ShowInspector" => cfg.prefs.show_inspector = parse_bool(v, true),
                 "InspectorWidth" => {
                     if let Ok(w) = v.parse::<u32>() {
@@ -2832,11 +2847,14 @@ pub fn load_config() -> AppConfig {
 static CONFIG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static CONFIG_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Atomically writes the INI file only when its serialized bytes differ from disk.
+/// Returns `Ok(true)` if the file was written or `Ok(false)` when already identical.
 fn write_config_atomic_locked(
     path: &Path,
     is_portable: bool,
     config: &mut AppConfig,
-) -> AmeResult<()> {
+    existing_text: Option<&str>,
+) -> AmeResult<bool> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -2851,6 +2869,16 @@ fn write_config_atomic_locked(
     config.shortcuts = sanitize_shortcuts_map(&config.shortcuts);
 
     let ini_text = serialize_ini(config);
+    if let Some(prev) = existing_text {
+        if prev == ini_text {
+            return Ok(false);
+        }
+    } else if let Ok(prev) = fs::read_to_string(path) {
+        if prev == ini_text {
+            return Ok(false);
+        }
+    }
+
     let seq = CONFIG_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_path = path.with_extension(format!("ini.tmp.{}.{}", std::process::id(), seq));
 
@@ -2883,7 +2911,7 @@ fn write_config_atomic_locked(
         }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2897,10 +2925,11 @@ fn save_config_with_options_at_locked(
     is_portable: bool,
     mut config: AppConfig,
     opts: SaveConfigOptions,
-) -> AmeResult<AppConfig> {
-    let existing_cfg = fs::read_to_string(path)
-        .ok()
-        .map(|text| parse_ini(&text, path.to_string_lossy().to_string(), is_portable));
+) -> AmeResult<(AppConfig, bool)> {
+    let existing_text = fs::read_to_string(path).ok();
+    let existing_cfg = existing_text
+        .as_deref()
+        .map(|text| parse_ini(text, path.to_string_lossy().to_string(), is_portable));
 
     // Preserve authoritative PiP bounds already persisted on disk by PiP lifecycle hooks.
     let mut merged_sizes = sanitize_pip_sizes_map(&config.pip_sizes);
@@ -2935,8 +2964,8 @@ fn save_config_with_options_at_locked(
         }
     }
 
-    write_config_atomic_locked(path, is_portable, &mut config)?;
-    Ok(config)
+    let wrote = write_config_atomic_locked(path, is_portable, &mut config, existing_text.as_deref())?;
+    Ok((config, wrote))
 }
 
 fn save_config_at_locked(
@@ -2944,7 +2973,9 @@ fn save_config_at_locked(
     is_portable: bool,
     config: AppConfig,
 ) -> AmeResult<AppConfig> {
-    save_config_with_options_at_locked(path, is_portable, config, SaveConfigOptions::default())
+    let (saved, _) =
+        save_config_with_options_at_locked(path, is_portable, config, SaveConfigOptions::default())?;
+    Ok(saved)
 }
 
 fn save_config_guarded_at_locked(
@@ -2968,7 +2999,7 @@ fn save_config_guarded_at_locked(
         }
     }
 
-    let mut saved = save_config_with_options_at_locked(
+    let (mut saved, wrote) = save_config_with_options_at_locked(
         path,
         is_portable,
         config,
@@ -2977,11 +3008,15 @@ fn save_config_guarded_at_locked(
             stale_shared_snapshot,
         },
     )?;
-    let next_rev = current_rev.saturating_add(1);
-    revision_counter.store(next_rev, Ordering::SeqCst);
-    saved.revision = next_rev;
+    if wrote {
+        let next_rev = current_rev.saturating_add(1);
+        revision_counter.store(next_rev, Ordering::SeqCst);
+        saved.revision = next_rev;
+    } else {
+        saved.revision = current_rev;
+    }
     saved.stale_merged = stale_shared_snapshot;
-    Ok((saved, true))
+    Ok((saved, wrote))
 }
 
 fn update_window_geometry_at_locked(
@@ -2990,9 +3025,10 @@ fn update_window_geometry_at_locked(
     geom: WindowGeometry,
 ) -> AmeResult<()> {
     let path_str = path.to_string_lossy().to_string();
-    let mut cfg = match fs::read_to_string(path) {
-        Ok(content) => parse_ini(&content, path_str, is_portable),
-        Err(_) => AppConfig {
+    let existing_text = fs::read_to_string(path).ok();
+    let mut cfg = match existing_text.as_deref() {
+        Some(content) => parse_ini(content, path_str, is_portable),
+        None => AppConfig {
             config_path: path_str,
             is_portable,
             ..AppConfig::default()
@@ -3002,7 +3038,8 @@ fn update_window_geometry_at_locked(
         return Ok(());
     }
     cfg.window = Some(geom);
-    write_config_atomic_locked(path, is_portable, &mut cfg)
+    let _ = write_config_atomic_locked(path, is_portable, &mut cfg, existing_text.as_deref())?;
+    Ok(())
 }
 
 fn update_session_state_at_locked(
@@ -3012,9 +3049,10 @@ fn update_session_state_at_locked(
     session: SessionState,
 ) -> AmeResult<()> {
     let path_str = path.to_string_lossy().to_string();
-    let mut cfg = match fs::read_to_string(path) {
-        Ok(content) => parse_ini(&content, path_str, is_portable),
-        Err(_) => AppConfig {
+    let existing_text = fs::read_to_string(path).ok();
+    let mut cfg = match existing_text.as_deref() {
+        Some(content) => parse_ini(content, path_str, is_portable),
+        None => AppConfig {
             config_path: path_str,
             is_portable,
             ..AppConfig::default()
@@ -3026,7 +3064,8 @@ fn update_session_state_at_locked(
     }
     cfg.window = next_win;
     cfg.session = session;
-    write_config_atomic_locked(path, is_portable, &mut cfg)
+    let _ = write_config_atomic_locked(path, is_portable, &mut cfg, existing_text.as_deref())?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -3054,9 +3093,10 @@ fn update_pip_window_geometry_at_locked(
     }
 
     let path_str = path.to_string_lossy().to_string();
-    let (mut cfg, existed) = match fs::read_to_string(path) {
-        Ok(content) => (parse_ini(&content, path_str, is_portable), true),
-        Err(_) => (
+    let existing_text = fs::read_to_string(path).ok();
+    let (mut cfg, existed) = match existing_text.as_deref() {
+        Some(content) => (parse_ini(content, path_str, is_portable), true),
+        None => (
             AppConfig {
                 config_path: path_str,
                 is_portable,
@@ -3082,7 +3122,8 @@ fn update_pip_window_geometry_at_locked(
     if let Some(pos) = placement {
         cfg.pip_positions.insert(canonical.to_string(), pos);
     }
-    write_config_atomic_locked(path, is_portable, &mut cfg)
+    let _ = write_config_atomic_locked(path, is_portable, &mut cfg, existing_text.as_deref())?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -3193,6 +3234,7 @@ mod tests {
                 show_type_bag: true,
                 show_id_hex: true,
                 show_offset: true,
+                show_checkboxes: true,
                 show_inspector: false,
                 inspector_width: Some(420),
                 size_format: "bytes".to_string(),
@@ -3549,6 +3591,7 @@ mod tests {
         assert_eq!(parsed.prefs.new_tab_custom_dir, r"D:\Mods\TS");
         assert_eq!(parsed.recent_locations.len(), 2);
         assert_eq!(parsed.prefs.show_offset, true);
+        assert_eq!(parsed.prefs.show_checkboxes, true);
         assert_eq!(parsed.prefs.show_inspector, false);
         assert_eq!(parsed.prefs.inspector_width, Some(420));
         assert_eq!(parsed.prefs.size_format, "bytes");
@@ -4616,6 +4659,17 @@ mod tests {
         );
         assert_eq!(reread.game_profiles.len(), 1);
         assert_eq!(reread.session, updated_session);
+
+        // Identical config save must skip disk I/O completely and keep revision unchanged.
+        let rev = AtomicU64::new(5);
+        let mut identical = reread.clone();
+        identical.revision = 5;
+        let (noop_saved, wrote_noop) =
+            save_config_guarded_at_locked(&ini_path, true, identical, &rev, false)
+                .expect("noop save");
+        assert!(!wrote_noop);
+        assert_eq!(noop_saved.revision, 5);
+        assert_eq!(rev.load(Ordering::SeqCst), 5);
 
         let _ = fs::remove_dir_all(&dir);
     }

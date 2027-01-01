@@ -728,6 +728,7 @@ export function showPreferencesDialog(options = {}) {
     const showTypeBag = !state.prefs || state.prefs.showTypeBag !== false;
     const showIdHex = !state.prefs || state.prefs.showIdHex !== false;
     const showOffset = !!(state.prefs && state.prefs.showOffset);
+    const showCheckboxes = !!(state.prefs && state.prefs.showCheckboxes);
     const pipPrefs = _pdlgEnsurePipPrefs();
     const lastPositivePip = {};
     for (let i = 0; i < _PDLG_PIP_CATEGORIES.length; i++) {
@@ -907,6 +908,13 @@ export function showPreferencesDialog(options = {}) {
                                     <span class="dlg-checkbox-hint" data-i18n="pref_show_offset_hint">${escapeHtml(t('pref_show_offset_hint'))}</span>
                                 </span>
                             </label>
+                            <label class="checkbox-row checkbox-row-stacked" data-i18n-tooltip="tt_pref_show_checkboxes" data-tooltip="${escapeHtml(t('tt_pref_show_checkboxes'))}">
+                                <input type="checkbox" id="chkPrefCheckboxes" ${showCheckboxes ? 'checked' : ''}>
+                                <span class="dlg-checkbox-text">
+                                    <span data-i18n="pref_show_checkboxes">${escapeHtml(t('pref_show_checkboxes'))}</span>
+                                    <span class="dlg-checkbox-hint" data-i18n="pref_show_checkboxes_hint">${escapeHtml(t('pref_show_checkboxes_hint'))}</span>
+                                </span>
+                            </label>
                             <label class="checkbox-row checkbox-row-stacked" data-i18n-tooltip="tt_pref_confirm_disk_move" data-tooltip="${escapeHtml(t('tt_pref_confirm_disk_move'))}">
                                 <input type="checkbox" id="chkPrefConfirmDiskMove" ${confirmDiskMove ? 'checked' : ''}>
                                 <span class="dlg-checkbox-text">
@@ -1031,6 +1039,7 @@ export function showPreferencesDialog(options = {}) {
         const typeBagChk = dialog.querySelector('#chkPrefTypeBag');
         const idHexChk = dialog.querySelector('#chkPrefIdHex');
         const offsetChk = dialog.querySelector('#chkPrefOffset');
+        const checkboxesChk = dialog.querySelector('#chkPrefCheckboxes');
         const pipPolicySel = dialog.querySelector('#selPrefPipPolicy');
         const pipAutoPauseChk = dialog.querySelector('#chkPrefPipAutoPause');
         const pipResetBtn = dialog.querySelector('#btnPrefPipReset');
@@ -1705,6 +1714,15 @@ export function showPreferencesDialog(options = {}) {
             updateToolbarState();
             changed = true;
         });
+
+        if (checkboxesChk) {
+            checkboxesChk.addEventListener('change', () => {
+                state.prefs.showCheckboxes = !!checkboxesChk.checked;
+                savePersistedState(true);
+                updateToolbarState();
+                changed = true;
+            });
+        }
 
         if (confirmDiskMoveChk) {
             confirmDiskMoveChk.addEventListener('change', () => {

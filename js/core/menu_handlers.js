@@ -523,6 +523,12 @@ export async function dispatchAction(action) {
             refreshActivePanesDom();
             updateToolbarState();
             break;
+        case 'toggle-col-checkboxes':
+            state.prefs.showCheckboxes = !state.prefs.showCheckboxes;
+            savePersistedState();
+            refreshActivePanesDom();
+            updateToolbarState();
+            break;
         case 'reload-pane':
             if (pane) await reloadPane(pane);
             break;
@@ -530,14 +536,6 @@ export async function dispatchAction(action) {
             await reloadAllTabs();
             renderTabs();
             showNotification(t('menu_reloaded_all_tabs'), 'info', 2200);
-            break;
-        case 'toggle-splash':
-            state.prefs.showSplash = state.prefs.showSplash === false;
-            if (document.documentElement) {
-                document.documentElement.classList.toggle('no-splash', !state.prefs.showSplash);
-            }
-            savePersistedState(true);
-            updateToolbarState();
             break;
 
         case 'open-search':

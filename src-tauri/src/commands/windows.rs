@@ -14,7 +14,7 @@ use crate::error::{AmeError, AmeResult};
 use crate::mix::Location;
 use crate::state::{is_pip_window_label, AppState, PipLiveGeometry, PipWindowRecord, WindowSummary};
 
-const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.11";
+const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.12";
 const DEFAULT_WINDOW_WIDTH_LOGICAL: f64 = 1180.0;
 const DEFAULT_WINDOW_HEIGHT_LOGICAL: f64 = 740.0;
 const MIN_WINDOW_WIDTH_LOGICAL: f64 = 700.0;
@@ -923,15 +923,18 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
                 let (primary_geom, composed_session) =
                     state.compose_multi_window_session(std::slice::from_ref(&label), true);
                 if !composed_session.tabs.is_empty() || !composed_session.extra_windows.is_empty() {
+                    state.stamp_config_write();
                     let _ = crate::config::update_session_state(
                         primary_geom.or(final_live_geom),
                         composed_session,
                     );
                 } else if let Some(win) = final_live_geom {
+                    state.stamp_config_write();
                     let _ = crate::config::update_window_geometry(win);
                 }
             } else if should_track_geometry(&app_handle, is_main) {
                 if let Some(win) = final_live_geom {
+                    state.stamp_config_write();
                     let _ = crate::config::update_window_geometry(win);
                 }
             }
@@ -958,6 +961,7 @@ pub(crate) fn bind_window_lifecycle(app: &AppHandle, window: &WebviewWindow, is_
                 let (primary_geom, composed_session) =
                     state.compose_multi_window_session(&live_labels, false);
                 if !composed_session.tabs.is_empty() || !composed_session.extra_windows.is_empty() {
+                    state.stamp_config_write();
                     let _ = crate::config::update_session_state(primary_geom, composed_session);
                 }
             }

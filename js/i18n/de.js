@@ -1171,7 +1171,7 @@ export const LOCALE_DE = {
   "tt_vv_step_fwd": "1 Frame vor\nPausiert und springt um genau ein Videobild vor.",
   "tt_vv_loop": "Endlosschleife\nWiederholt die Videowiedergabe fortlaufend bis zum Stopp (in INI gespeichert).",
   "tt_vv_seek": "Zeitleiste\nKlicken oder ziehen Sie auf der Zeitleiste, um zu einem beliebigen Frame oder Zeitpunkt zu springen.",
-  "tt_vv_fullscreen": "Vollbild umschalten\nErweitert den Videoplayer auf den gesamten Bildschirm (Doppelklick oder Esc zum Beenden).",
+  "tt_vv_fullscreen": "Vollbild umschalten\nErweitert den Videoplayer auf den gesamten Bildschirm (Klick auf das Video schaltet die Steuerung um; Doppelklick oder Esc zum Beenden).",
   "tt_vv_audio_track": "Audiospur\nWechselt zwischen eingebetteten Sprach- oder alternativen Audiospuren.",
   "tt_vv_capture_frame": "Aktuelles Frame speichern (PNG)\nSpeichert das aktuell angezeigte Videobild verlustfrei als PNG im aktuellen Ordner oder MIX.",
   "tt_vv_convert": "Video konvertieren\nTranskodiert dieses Video in VQA (Hi-Color / 8-Bit), Bink 1 (.bik), AVI (MJPEG) oder PNG-Sequenz + WAV.",

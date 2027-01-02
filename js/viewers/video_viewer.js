@@ -1445,8 +1445,15 @@ function _vvMountPlayerHost(ctx) {
         hudEl.addEventListener('dblclick', (e) => e.stopPropagation());
     }
 
-    let hudHideTimer = null;
+    let fsClickTimer = null;
     let isScrubbing = false;
+
+    const clearFsClickTimer = () => {
+        if (fsClickTimer) {
+            clearTimeout(fsClickTimer);
+            fsClickTimer = null;
+        }
+    };
 
     const focusPlayerRoot = () => {
         if (playerEl && document.activeElement !== playerEl) {
@@ -1458,20 +1465,15 @@ function _vvMountPlayerHost(ctx) {
         const inFs = document.fullscreenElement === stageWrap;
         const icon = inFs ? ICONS.exitFullscreen : ICONS.fullscreen;
         const label = inFs ? t('vv_btn_exit_fullscreen') : t('vv_btn_fullscreen');
+        clearFsClickTimer();
         if (stageWrap) {
             stageWrap.classList.toggle('is-fullscreen', inFs);
+            stageWrap.classList.remove('hud-visible');
         }
         if (fsHudBtn) {
             fsHudBtn.innerHTML = icon;
             fsHudBtn.classList.toggle('active', inFs);
             fsHudBtn.setAttribute('aria-label', label);
-        }
-        if (!inFs && stageWrap) {
-            stageWrap.classList.remove('hud-visible');
-            if (hudHideTimer) {
-                clearTimeout(hudHideTimer);
-                hudHideTimer = null;
-            }
         }
         applyVideoZoom();
     };
@@ -1489,16 +1491,31 @@ function _vvMountPlayerHost(ctx) {
         }
     };
 
-    const onStageMouseMove = () => {
-        if (document.fullscreenElement !== stageWrap || !stageWrap) return;
-        stageWrap.classList.add('hud-visible');
-        if (hudHideTimer) clearTimeout(hudHideTimer);
-        hudHideTimer = setTimeout(() => {
-            if (stageWrap) stageWrap.classList.remove('hud-visible');
-        }, 2500);
+    const toggleFullscreenHud = () => {
+        if (ctx.disposed || document.fullscreenElement !== stageWrap || !stageWrap) return;
+        stageWrap.classList.toggle('hud-visible');
+        syncSubtitleOverlayRect();
+        requestAnimationFrame(() => {
+            if (!ctx.disposed && document.fullscreenElement === stageWrap) syncSubtitleOverlayRect();
+        });
     };
 
     document.addEventListener('fullscreenchange', syncFullscreenUi);
+    if (viewportEl) {
+        viewportEl.addEventListener('click', (e) => {
+            if (document.fullscreenElement !== stageWrap) return;
+            if (e.button !== 0) return;
+            if (e.detail > 1) {
+                clearFsClickTimer();
+                return;
+            }
+            clearFsClickTimer();
+            fsClickTimer = setTimeout(() => {
+                fsClickTimer = null;
+                toggleFullscreenHud();
+            }, 200);
+        });
+    }
     if (stageWrap) {
         stageWrap.addEventListener('pointerdown', (e) => {
             const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
@@ -1506,13 +1523,13 @@ function _vvMountPlayerHost(ctx) {
                 focusPlayerRoot();
             }
         });
-        stageWrap.addEventListener('mousemove', onStageMouseMove);
         stageWrap.addEventListener('dblclick', (e) => {
             if (e.target && e.target.closest && e.target.closest('[data-vv-hud]')) return;
             if (viewportEl && e.target === viewportEl) {
                 const rect = viewportEl.getBoundingClientRect();
                 if (e.clientX >= rect.right - 18 && e.clientY >= rect.bottom - 18) return;
             }
+            clearFsClickTimer();
             e.preventDefault();
             e.stopPropagation();
             toggleFullscreen();
@@ -1865,10 +1882,7 @@ function _vvMountPlayerHost(ctx) {
             clearTimeout(volSaveTimer);
             volSaveTimer = null;
         }
-        if (hudHideTimer) {
-            clearTimeout(hudHideTimer);
-            hudHideTimer = null;
-        }
+        clearFsClickTimer();
         if (document.fullscreenElement === stageWrap && document.exitFullscreen) {
             document.exitFullscreen().catch(() => {});
         }

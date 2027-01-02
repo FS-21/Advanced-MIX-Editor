@@ -2,7 +2,7 @@
  * Advanced MIX Editor — Shared Constants & FS-21 SVG Icon Library
  */
 
-export const APP_VERSION = '1.2.14';
+export const APP_VERSION = '1.2.15';
 export const APP_NAME = 'Advanced MIX Editor';
 
 export const GITHUB_REPO_SLUG = 'FS-21/Advanced-MIX-Editor';

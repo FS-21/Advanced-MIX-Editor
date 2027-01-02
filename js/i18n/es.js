@@ -1175,7 +1175,7 @@ export const LOCALE_ES = {
   "tt_vv_step_fwd": "Avanzar 1 fotograma\nPausa la reproducción y avanza un único fotograma.",
   "tt_vv_loop": "Reproducción en bucle\nRepite el vídeo continuamente hasta detenerlo (guardado en INI).",
   "tt_vv_seek": "Línea de tiempo\nHaz clic o arrastra a lo largo de la barra para saltar a cualquier fotograma o instante.",
-  "tt_vv_fullscreen": "Alternar pantalla completa\nAmplía el reproductor a pantalla completa (doble clic en el vídeo o Esc para salir).",
+  "tt_vv_fullscreen": "Alternar pantalla completa\nAmplía el reproductor a pantalla completa (clic en el vídeo para mostrar u ocultar controles; doble clic o Esc para salir).",
   "tt_vv_audio_track": "Pista de audio\nCambia entre las distintas pistas de audio integradas o de idiomas.",
   "tt_vv_capture_frame": "Capturar fotograma actual (PNG)\nGuarda el fotograma mostrado actualmente como PNG sin pérdida en la carpeta o MIX actual.",
   "tt_vv_convert": "Convertir vídeo\nTranscodifica este vídeo a VQA (Hi-Color / 8 bits), Bink 1 (.bik), AVI (MJPEG) o secuencia PNG + WAV.",

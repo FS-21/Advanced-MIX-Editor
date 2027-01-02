@@ -1172,7 +1172,7 @@ export const LOCALE_EN = {
     "tt_vv_step_fwd": "Step Forward 1 Frame\nPause and advance forward by a single video frame.",
     "tt_vv_loop": "Loop Playback\nRepeat video playback continuously until stopped (saved to INI).",
     "tt_vv_seek": "Seek Timeline\nClick or drag anywhere along the timeline to jump to any frame or timestamp.",
-    "tt_vv_fullscreen": "Toggle Fullscreen\nExpand the video player to full screen (double-click video or press Esc to exit).",
+    "tt_vv_fullscreen": "Toggle Fullscreen\nExpand the video player to full screen (click video to toggle controls; double-click or press Esc to exit).",
     "tt_vv_audio_track": "Audio Track\nSwitch between embedded multi-language or alternate audio tracks.",
     "tt_vv_capture_frame": "Capture Current Frame (PNG)\nSave the currently displayed video frame as a lossless PNG in the current folder or MIX.",
     "tt_vv_convert": "Convert Video\nTranscode this video to VQA (Hi-Color / 8-bit), Bink 1 (.bik), AVI (MJPEG), or PNG Sequence + WAV.",

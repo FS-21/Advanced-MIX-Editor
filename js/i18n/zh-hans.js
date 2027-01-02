@@ -1171,7 +1171,7 @@ export const LOCALE_ZH_HANS = {
   "tt_vv_step_fwd": "前进 1 帧\n暂停并向前移动单个视频帧。",
   "tt_vv_loop": "循环播放\n持续循环播放视频直至手动停止（自动保存至 INI）。",
   "tt_vv_seek": "进度时间轴\n单击或拖动时间轴任意位置以跳转到指定帧或时间点。",
-  "tt_vv_fullscreen": "切换全屏\n将视频播放器扩展至全屏模式（双击画面或按 Esc 退出）。",
+  "tt_vv_fullscreen": "切换全屏\n将视频播放器扩展至全屏模式（单击画面显示或隐藏控制栏；双击或按 Esc 退出）。",
   "tt_vv_audio_track": "切换音轨\n在嵌入的多语言或备用音轨之间切换。",
   "tt_vv_capture_frame": "截取当前帧 (PNG)\n将当前显示的视频画面保存为无损 PNG 到当前文件夹或 MIX 存档。",
   "tt_vv_convert": "转换视频\n将此视频转码为 VQA（高彩 / 8 位）、Bink 1 (.bik)、AVI (MJPEG) 或 PNG 序列 + WAV。",

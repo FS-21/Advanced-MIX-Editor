@@ -1175,7 +1175,7 @@ export const LOCALE_FR = {
   "tt_vv_step_fwd": "Avancer d'une image\nMettre en pause et avancer d'une seule image vidéo.",
   "tt_vv_loop": "Lecture en boucle\nRépéter la lecture vidéo en continu jusqu'à l'arrêt (enregistré dans l'INI).",
   "tt_vv_seek": "Ligne temporelle\nCliquez ou faites glisser n'importe où sur la barre pour atteindre n'importe quelle image ou position.",
-  "tt_vv_fullscreen": "Basculer en plein écran\nAgrandir le lecteur vidéo en plein écran (double-cliquez sur la vidéo ou appuyez sur Échap pour quitter).",
+  "tt_vv_fullscreen": "Basculer en plein écran\nAgrandir le lecteur vidéo en plein écran (cliquez sur la vidéo pour afficher/masquer les contrôles ; double-clic ou Échap pour quitter).",
   "tt_vv_audio_track": "Piste audio\nBasculer entre les pistes audio intégrées multilingues ou alternatives.",
   "tt_vv_capture_frame": "Capturer l'image actuelle (PNG)\nEnregistrer l'image vidéo actuellement affichée en PNG sans perte dans le dossier ou l'archive MIX actuel.",
   "tt_vv_convert": "Convertir la vidéo\nTranscoder cette vidéo vers VQA (Hi-Color / 8 bits), Bink 1 (.bik), AVI (MJPEG) ou séquence PNG + WAV.",

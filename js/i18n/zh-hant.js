@@ -1171,7 +1171,7 @@ export const LOCALE_ZH_HANT = {
   "tt_vv_step_fwd": "前進 1 影格\n暫停並向前移動單一影片影格。",
   "tt_vv_loop": "循環播放\n持續重複播放影片直到手動停止（自動儲存至 INI）。",
   "tt_vv_seek": "進度時間軸\n按一下或拖曳時間軸任意位置以跳至指定影格或時間點。",
-  "tt_vv_fullscreen": "切換全螢幕\n將影片播放器展開至全螢幕模式（按兩下畫面或按 Esc 離開）。",
+  "tt_vv_fullscreen": "切換全螢幕\n將影片播放器展開至全螢幕模式（單擊畫面顯示或隱藏控制列；按兩下或按 Esc 離開）。",
   "tt_vv_audio_track": "切換音軌\n在內嵌的多國語言或備用音軌之間切換。",
   "tt_vv_capture_frame": "擷取目前影格 (PNG)\n將目前顯示的影片畫面儲存為無損 PNG 至目前資料夾或 MIX 封存檔。",
   "tt_vv_convert": "轉換影片\n將此影片轉檔為 VQA（高彩 / 8 位元）、Bink 1 (.bik)、AVI (MJPEG) 或 PNG 序列 + WAV。",

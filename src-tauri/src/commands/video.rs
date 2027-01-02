@@ -25,6 +25,10 @@ use crate::media::video::bink::{
     encode_bink_yuv420_preview_jpeg_data_url, BinkFrameInput,
 };
 use crate::media::video::demux::{pack_demux_batch, DemuxTrackInfo, VideoDemuxer};
+use crate::media::video::subtitles::{
+    load_video_subtitles_from_target as load_subtitles_from_target_core, resolve_video_subtitles,
+    ManualSubtitleLoadResult, VideoSubtitleTrack,
+};
 use crate::media::video::{
     convert_video_frames_to_sink, encode_rgba_preview_jpeg_data_url, encode_rgba_to_png,
     inspect_video_header, recommended_video_ram_budget, system_memory_bytes, VideoByteSource,
@@ -2600,6 +2604,8 @@ pub struct OpenVideoSessionResponse {
     pub stream_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upload_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitles: Option<VideoSubtitleTrack>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3082,11 +3088,17 @@ pub async fn inspect_video(target: MediaTarget) -> AmeResult<VideoInfo> {
 pub async fn open_video_session(
     app: AppHandle,
     target: MediaTarget,
+    include_subtitles: Option<bool>,
 ) -> AmeResult<OpenVideoSessionResponse> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let name = target.display_name();
         let (head, total_size) = read_target_head_and_size(&target, HTML5_HEAD_PROBE_BYTES)?;
+        let subtitles = if include_subtitles.unwrap_or(true) {
+            resolve_video_subtitles(&target, &name)
+        } else {
+            None
+        };
 
         if is_html5_container(&name, &head) {
             let info = inspect_video_header(&name, &head, total_size)?;
@@ -3098,6 +3110,7 @@ pub async fn open_video_session(
                 info,
                 stream_url: Some(url),
                 upload_url,
+                subtitles,
             });
         }
 
@@ -3110,6 +3123,7 @@ pub async fn open_video_session(
             info,
             stream_url: None,
             upload_url: None,
+            subtitles,
         })
     })
     .await
@@ -3121,6 +3135,38 @@ pub async fn close_video_session(app: AppHandle, session_id: String) -> AmeResul
     let state = app.state::<AppState>();
     state.remove_video_session(&session_id);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn load_video_subtitles_from_target(
+    subtitle_target: MediaTarget,
+    movie_name: String,
+    override_movie_key: Option<String>,
+) -> AmeResult<ManualSubtitleLoadResult> {
+    tauri::async_runtime::spawn_blocking(move || {
+        load_subtitles_from_target_core(&subtitle_target, &movie_name, override_movie_key.as_deref())
+    })
+    .await
+    .map_err(|e| AmeError::Io(format!("Task join error: {}", e)))?
+}
+
+#[tauri::command]
+pub fn pick_video_subtitle_file(default_dir: Option<String>) -> AmeResult<Option<String>> {
+    let mut dialog = rfd::FileDialog::new()
+        .set_title("Select Subtitle File")
+        .add_filter("Subtitle Text Files (*.txt)", &["txt"])
+        .add_filter("All Files", &["*"]);
+
+    if let Some(ref d) = default_dir {
+        let p = Path::new(d);
+        if p.is_dir() {
+            dialog = dialog.set_directory(p);
+        }
+    }
+
+    Ok(dialog
+        .pick_file()
+        .map(|p| strip_verbatim_prefix(&p).to_string_lossy().to_string()))
 }
 
 #[tauri::command]

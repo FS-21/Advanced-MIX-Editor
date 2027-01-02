@@ -67,14 +67,75 @@
     resize: none;
 }
 
+.video-media-box {
+    position: relative;
+    display: block;
+    margin: auto;
+    flex-shrink: 0;
+    line-height: 0;
+}
+
 .video-canvas,
 .video-html5 {
     display: block;
-    margin: auto;
+    margin: 0;
     flex-shrink: 0;
     max-width: none;
     max-height: none;
     background: #000000;
+}
+
+.video-subtitle-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 4;
+    line-height: 1.28;
+    font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Malgun Gothic', system-ui, sans-serif;
+    font-weight: 600;
+    box-sizing: border-box;
+}
+
+.video-subtitle-layer[hidden] {
+    display: none;
+}
+
+.video-subtitle-line {
+    position: absolute;
+    left: 3%;
+    right: 3%;
+    display: flex;
+    align-items: flex-end;
+    pointer-events: none;
+}
+
+.video-subtitle-line.align-center {
+    justify-content: center;
+    text-align: center;
+}
+
+.video-subtitle-line.align-left {
+    justify-content: flex-start;
+    text-align: left;
+}
+
+.video-subtitle-line.align-right {
+    justify-content: flex-end;
+    text-align: right;
+}
+
+.video-subtitle-box {
+    display: inline-block;
+    max-width: 96%;
+    padding: 0.16em 0.48em;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.65);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.94), 0 0 4px rgba(0, 0, 0, 0.72);
+    white-space: pre-wrap;
+    word-break: break-word;
+    box-sizing: border-box;
 }
 
 .video-hud {
@@ -116,6 +177,14 @@
     overflow: hidden;
     resize: none;
     background: #000000;
+}
+
+.video-stage-wrap:fullscreen .video-media-box {
+    width: 100% !important;
+    height: 100% !important;
+    margin: 0;
+    left: 0 !important;
+    top: 0 !important;
 }
 
 .video-stage-wrap:fullscreen .video-canvas,
@@ -219,6 +288,283 @@
     border: 1px solid var(--border-subtle);
     border-radius: 4px;
     padding: 5px 8px;
+}
+
+.video-sub-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 4px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: rgba(16, 22, 34, 0.9);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    flex-shrink: 0;
+    transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.video-sub-check:hover {
+    border-color: var(--border);
+    color: var(--text-main);
+}
+
+.video-sub-check.has-subs {
+    color: var(--text-main);
+    border-color: rgba(0, 255, 170, 0.35);
+}
+
+.video-sub-check.has-subs.active {
+    background: rgba(0, 255, 170, 0.14);
+    border-color: rgba(0, 255, 170, 0.65);
+    color: var(--accent);
+}
+
+.video-sub-check.no-subs {
+    opacity: 0.68;
+}
+
+.video-sub-check input[type="checkbox"] {
+    margin: 0;
+    width: 12px;
+    height: 12px;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.video-sub-browse-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: rgba(16, 22, 34, 0.9);
+    color: var(--text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.video-sub-browse-btn svg {
+    width: 13px;
+    height: 13px;
+}
+
+.video-sub-browse-btn:hover {
+    border-color: var(--border);
+    color: var(--text-main);
+    background: rgba(28, 36, 52, 0.95);
+}
+
+.video-sub-browse-btn.active {
+    border-color: rgba(0, 255, 170, 0.65);
+    background: rgba(0, 255, 170, 0.14);
+    color: var(--accent);
+}
+
+/* Manual Subtitle File Picker Modal */
+.sub-picker-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.sub-picker-toolbar .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.sub-picker-toolbar .btn svg {
+    width: 13px;
+    height: 13px;
+}
+
+.sub-picker-path {
+    flex: 1;
+    min-width: 160px;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sub-picker-filter-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.sub-picker-filter-row .input-dark {
+    flex: 1;
+    min-width: 160px;
+}
+
+.sub-picker-all-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+}
+
+.sub-picker-all-chk input[type="checkbox"] {
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.sub-picker-list {
+    height: 270px;
+    overflow-y: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    background: #0d111a;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.sub-picker-empty {
+    padding: 28px 14px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.sub-picker-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: var(--text-main);
+    user-select: none;
+}
+
+.sub-picker-row:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.sub-picker-row.selected {
+    background: rgba(0, 255, 170, 0.16);
+    outline: 1px solid rgba(0, 255, 170, 0.55);
+}
+
+.sub-picker-row.is-dir .sub-picker-icon {
+    color: #f6e05e;
+}
+
+.sub-picker-row.is-mix .sub-picker-icon {
+    color: var(--accent);
+}
+
+.sub-picker-row.is-sub-match .sub-picker-name {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.sub-picker-icon {
+    width: 14px;
+    height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--text-muted);
+}
+
+.sub-picker-icon svg {
+    width: 14px;
+    height: 14px;
+}
+
+.sub-picker-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sub-picker-badge {
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    background: rgba(0, 255, 170, 0.15);
+    border: 1px solid rgba(0, 255, 170, 0.45);
+    color: var(--accent);
+    flex-shrink: 0;
+}
+
+.sub-picker-size {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+}
+
+.sub-picker-status {
+    padding: 7px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    background: #141925;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+}
+
+.sub-picker-status.is-ok {
+    background: rgba(0, 255, 170, 0.1);
+    border-color: rgba(0, 255, 170, 0.45);
+    color: var(--accent);
+}
+
+.sub-picker-status.is-warn {
+    background: rgba(236, 201, 75, 0.12);
+    border-color: rgba(236, 201, 75, 0.45);
+    color: #faf089;
+}
+
+.sub-picker-status.is-error {
+    background: rgba(229, 62, 62, 0.14);
+    border-color: rgba(229, 62, 62, 0.45);
+    color: #feb2b2;
+}
+
+.sub-picker-override-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.sub-picker-override-row label {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sub-picker-override-row select {
+    flex: 1;
+    min-width: 0;
 }
 
 .video-track-row {

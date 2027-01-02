@@ -98,6 +98,7 @@ export const state = {
         audioMuted: false,
         audioLoop: false,
         audioAutoplay: false,
+        videoSubtitles: true,
         shpAutoPalette: true,
         shpZoom: 'fit',
         shpBgMode: 'checker',
@@ -1017,6 +1018,7 @@ function _stateBuildConfigPayload() {
             audioMuted: !!state.prefs.audioMuted,
             audioLoop: !!state.prefs.audioLoop,
             audioAutoplay: !!state.prefs.audioAutoplay,
+            videoSubtitles: state.prefs.videoSubtitles !== false,
             shpAutoPalette: state.prefs.shpAutoPalette !== false,
             shpZoom: normZoom(state.prefs.shpZoom),
             shpBgMode: normBg(state.prefs.shpBgMode),
@@ -1192,6 +1194,7 @@ function _stateApplyConfigObject(cfg, { applySession = true } = {}) {
         if (typeof cfg.prefs.audioMuted === 'boolean') state.prefs.audioMuted = cfg.prefs.audioMuted;
         if (typeof cfg.prefs.audioLoop === 'boolean') state.prefs.audioLoop = cfg.prefs.audioLoop;
         if (typeof cfg.prefs.audioAutoplay === 'boolean') state.prefs.audioAutoplay = cfg.prefs.audioAutoplay;
+        if (typeof cfg.prefs.videoSubtitles === 'boolean') state.prefs.videoSubtitles = cfg.prefs.videoSubtitles;
         if (typeof cfg.prefs.shpAutoPalette === 'boolean') state.prefs.shpAutoPalette = cfg.prefs.shpAutoPalette;
         const okZoom = new Set(['fit', '1', '2', '3', '4', '6', '8']);
         const okBg = new Set(['checker', 'dark', 'black', 'blue', 'magenta']);

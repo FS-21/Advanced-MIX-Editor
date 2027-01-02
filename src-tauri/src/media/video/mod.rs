@@ -8,6 +8,7 @@ pub mod bink_audio;
 pub mod bink_tables;
 pub mod demux;
 pub mod lcw;
+pub mod subtitles;
 pub mod vqa;
 
 use std::fs::File;

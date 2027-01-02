@@ -508,6 +508,8 @@ pub struct AppPrefs {
     #[serde(default)]
     pub audio_autoplay: bool,
     #[serde(default = "default_true")]
+    pub video_subtitles: bool,
+    #[serde(default = "default_true")]
     pub shp_auto_palette: bool,
     #[serde(default = "default_zoom_fit")]
     pub shp_zoom: String,
@@ -698,6 +700,7 @@ impl Default for AppPrefs {
             audio_muted: false,
             audio_loop: false,
             audio_autoplay: false,
+            video_subtitles: true,
             shp_auto_palette: true,
             shp_zoom: "fit".to_string(),
             shp_bg_mode: "checker".to_string(),
@@ -1615,6 +1618,7 @@ pub fn serialize_ini(config: &AppConfig) -> String {
     out.push_str(&format!("AudioMuted={}\n", config.prefs.audio_muted));
     out.push_str(&format!("AudioLoop={}\n", config.prefs.audio_loop));
     out.push_str(&format!("AudioAutoplay={}\n", config.prefs.audio_autoplay));
+    out.push_str(&format!("VideoSubtitles={}\n", config.prefs.video_subtitles));
     out.push_str(&format!("ShpAutoPalette={}\n", config.prefs.shp_auto_palette));
     let clean_cols = sanitize_column_order(&config.prefs.column_order);
     if !clean_cols.is_empty() {
@@ -2164,6 +2168,7 @@ pub fn parse_ini(text: &str, config_path: String, is_portable: bool) -> AppConfi
                 "AudioMuted" => cfg.prefs.audio_muted = parse_bool(v, false),
                 "AudioLoop" => cfg.prefs.audio_loop = parse_bool(v, false),
                 "AudioAutoplay" => cfg.prefs.audio_autoplay = parse_bool(v, false),
+                "VideoSubtitles" => cfg.prefs.video_subtitles = parse_bool(v, true),
                 "ShpAutoPalette" => cfg.prefs.shp_auto_palette = parse_bool(v, true),
                 "ColumnOrder" => {
                     cfg.prefs.column_order = sanitize_column_order(v.split(','));
@@ -3252,6 +3257,7 @@ mod tests {
                 audio_muted: true,
                 audio_loop: true,
                 audio_autoplay: true,
+                video_subtitles: false,
                 shp_auto_palette: false,
                 shp_zoom: "2".to_string(),
                 shp_bg_mode: "magenta".to_string(),
@@ -3524,6 +3530,7 @@ mod tests {
         assert!(text.contains("AudioMuted=true"));
         assert!(text.contains("AudioLoop=true"));
         assert!(text.contains("AudioAutoplay=true"));
+        assert!(text.contains("VideoSubtitles=false"));
         assert!(text.contains("ShpAutoPalette=false"));
         assert!(text.contains("[Viewers]"));
         assert!(text.contains("ShpTransparentZero=true"));
@@ -3609,6 +3616,7 @@ mod tests {
         assert_eq!(parsed.prefs.audio_muted, true);
         assert_eq!(parsed.prefs.audio_loop, true);
         assert_eq!(parsed.prefs.audio_autoplay, true);
+        assert_eq!(parsed.prefs.video_subtitles, false);
         assert_eq!(parsed.prefs.shp_auto_palette, false);
         assert_eq!(parsed.prefs.shp_zoom, "2");
         assert_eq!(parsed.prefs.shp_bg_mode, "magenta");
@@ -3722,6 +3730,7 @@ mod tests {
         assert_eq!(minimal.prefs.audio_muted, false);
         assert_eq!(minimal.prefs.audio_loop, false);
         assert_eq!(minimal.prefs.audio_autoplay, false);
+        assert_eq!(minimal.prefs.video_subtitles, true);
         assert_eq!(minimal.prefs.shp_auto_palette, true);
         assert_eq!(minimal.prefs.shp_zoom, "fit");
         assert_eq!(minimal.prefs.shp_bg_mode, "checker");

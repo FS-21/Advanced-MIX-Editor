@@ -30,7 +30,7 @@ import {
     watchDevicePixelRatio
 } from '../core/ui.js';
 import { enqueueVideoConversionTask } from '../core/task_manager.js';
-import { showConvertVideoDialog } from '../dialogs/index.js';
+import { showConvertVideoDialog, showPickVideoSubtitleDialog } from '../dialogs/index.js';
 import {
     joinDiskPath,
     handleSwapLockedResult
@@ -212,7 +212,40 @@ function _vvFormatAudioSummary(tracks, locale) {
     return tracks.length > 1 ? `${base} (+${tracks.length - 1})` : base;
 }
 
-function _vvBuildSpecsRowsHtml(info, entry, liveOverrides = null, pane = null) {
+function _vvFormatSubtitleOrigin(subtitles) {
+    if (!subtitles) return '';
+    const src = String(subtitles.sourceName || '').trim();
+    const rawOrigin = String(subtitles.originLabel || '').trim();
+    const origin = rawOrigin === 'current folder' ? t('vv_sub_origin_folder') : rawOrigin;
+    if (src && origin) return `${src} (${origin})`;
+    return src || origin;
+}
+
+function _vvFindActiveSubtitleCueIndex(subtitles, curSec) {
+    if (!subtitles || !Array.isArray(subtitles.cues) || subtitles.cues.length === 0) return -1;
+    const cues = subtitles.cues;
+    const curMs = Math.max(0, Math.round((Number(curSec) || 0) * 1000));
+    // Binary search for the last cue whose startMs <= curMs (matches gamemd.exe 0x6C9C60)
+    let lo = 0;
+    let hi = cues.length - 1;
+    let matchIdx = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (cues[mid].startMs <= curMs) {
+            matchIdx = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if (matchIdx < 0) return -1;
+    const cue = cues[matchIdx];
+    const durMs = Number(cue.durationMs) > 0 ? Number(cue.durationMs) : 20000;
+    if (curMs >= cue.startMs + durMs) return -1;
+    return matchIdx;
+}
+
+function _vvBuildSpecsRowsHtml(info, entry, liveOverrides = null, pane = null, subtitles = null) {
     if (!info) return '';
     const locale = getCurrentLanguage() || 'en';
     const w = (liveOverrides && liveOverrides.width) || info.width || 0;
@@ -238,6 +271,15 @@ function _vvBuildSpecsRowsHtml(info, entry, liveOverrides = null, pane = null) {
         rows.push([t('vv_spec_codec'), info.codec]);
     }
     rows.push([t('vv_spec_audio'), _vvFormatAudioSummary(info.audioTracks, locale)]);
+    if (subtitles && Array.isArray(subtitles.cues) && subtitles.cues.length > 0) {
+        rows.push([
+            t('vv_spec_subtitles'),
+            t('vv_subtitles_spec_val', {
+                source: _vvFormatSubtitleOrigin(subtitles),
+                count: subtitles.cues.length.toLocaleString(locale)
+            })
+        ]);
+    }
     if (entry) {
         const fileRows = buildInspectorFileMetaRows(pane, entry, {
             includeType: false,
@@ -340,7 +382,7 @@ function _vvBindBeforeUnloadCleanup() {
     });
 }
 
-function _vvCreatePlayerEngine({ sessionId, target, targetKey, info, streamUrl, isHtml5, fileName, entry, opts, onPlayStart }) {
+function _vvCreatePlayerEngine({ sessionId, target, targetKey, info, streamUrl, isHtml5, subtitles, fileName, entry, opts, onPlayStart }) {
     _vvBindBeforeUnloadCleanup();
     let disposed = false;
     let uiSink = null;
@@ -361,6 +403,9 @@ function _vvCreatePlayerEngine({ sessionId, target, targetKey, info, streamUrl, 
         info,
         streamUrl,
         isHtml5,
+        autoSubtitles: (subtitles && Array.isArray(subtitles.cues) && subtitles.cues.length > 0) ? subtitles : null,
+        subtitles: (subtitles && Array.isArray(subtitles.cues) && subtitles.cues.length > 0) ? subtitles : null,
+        isManualSubtitles: false,
         fileName: String(fileName || (entry && entry.name) || 'video'),
         entry,
         opts,
@@ -1022,10 +1067,19 @@ function _vvMountPlayerHost(ctx) {
     const isPip = mode === 'pip';
     const info = engine.info || {};
     const isHtml5 = engine.isHtml5;
+    const subtitles = engine.subtitles || null;
+    const hasSubtitles = !!(subtitles && Array.isArray(subtitles.cues) && subtitles.cues.length > 0);
     const initVol = _vvClampVolume(state.prefs.audioVolume);
     const initMuted = !!state.prefs.audioMuted;
     const initLoop = !!state.prefs.audioLoop;
+    const initSubs = state.prefs.videoSubtitles !== false;
     const locale = getCurrentLanguage() || 'en';
+    const subTooltip = hasSubtitles
+        ? t('tt_vv_subtitles_found', {
+            source: _vvFormatSubtitleOrigin(subtitles),
+            count: subtitles.cues.length.toLocaleString(locale)
+        })
+        : t('tt_vv_subtitles_none');
     const tracks = Array.isArray(info.audioTracks) ? info.audioTracks : [];
     const activeTrack = engine.getActiveTrackIndex();
     const seekMax = engine.getSeekMax();
@@ -1053,7 +1107,11 @@ function _vvMountPlayerHost(ctx) {
     mountEl.innerHTML = `
         <div class="video-player${isPip ? ' is-pip-mode' : ''}" data-vv-root tabindex="-1">
             <div class="video-stage-wrap" data-vv-stage>
-                <div class="video-viewport" data-vv-viewport></div>
+                <div class="video-viewport" data-vv-viewport>
+                    <div class="video-media-box" data-vv-media-box>
+                        <div class="video-subtitle-layer" data-vv-sub-layer hidden></div>
+                    </div>
+                </div>
                 <div class="video-hud" data-vv-hud>
                     <div class="video-seek-row">
                         <input type="range" class="video-seek-slider" data-vv-seek min="0" max="${seekMax}" step="1" value="0" data-tooltip="${escapeHtml(t('tt_vv_seek'))}">
@@ -1072,6 +1130,11 @@ function _vvMountPlayerHost(ctx) {
                         <button type="button" class="audio-toggle-btn${initMuted ? ' active' : ''}" data-vv-mute data-tooltip="${escapeHtml(t('tt_av_mute'))}">${initMuted || initVol === 0 ? ICONS.volumeMuted : ICONS.volume}</button>
                         <input type="range" class="audio-vol-slider" data-vv-vol min="0" max="100" step="1" value="${initVol}" data-tooltip="${escapeHtml(t('tt_av_volume'))}">
                         <span class="audio-vol-label" data-vv-vol-label>${initMuted ? '0%' : `${initVol}%`}</span>
+                        <label class="video-sub-check${hasSubtitles ? ' has-subs' : ' no-subs'}" data-vv-sub-wrap data-tooltip="${escapeHtml(subTooltip)}">
+                            <input type="checkbox" data-vv-sub-toggle${initSubs ? ' checked' : ''}>
+                            <span>${escapeHtml(t('vv_btn_subtitles'))}</span>
+                        </label>
+                        <button type="button" class="video-sub-browse-btn" data-vv-sub-browse aria-label="${escapeHtml(t('vv_btn_sub_browse'))}" data-tooltip="${escapeHtml(t('tt_vv_sub_browse'))}">${ICONS.folder}</button>
                     </div>
                 </div>
             </div>
@@ -1089,7 +1152,7 @@ function _vvMountPlayerHost(ctx) {
             <div class="inspector-specs-section">
                 ${entry && entry.name ? `<div class="inspector-specs-title">${escapeHtml(entry.name)}</div>` : ''}
                 <div class="video-specs-grid" data-vv-specs>
-                    ${_vvBuildSpecsRowsHtml(info, entry, null, pane)}
+                    ${_vvBuildSpecsRowsHtml(info, entry, null, pane, subtitles)}
                 </div>
             </div>
         </div>
@@ -1098,6 +1161,8 @@ function _vvMountPlayerHost(ctx) {
     const playerEl = mountEl.querySelector('[data-vv-root]');
     const stageWrap = mountEl.querySelector('[data-vv-stage]');
     const viewportEl = mountEl.querySelector('[data-vv-viewport]');
+    const mediaBoxEl = mountEl.querySelector('[data-vv-media-box]');
+    const subLayerEl = mountEl.querySelector('[data-vv-sub-layer]');
     const hudEl = mountEl.querySelector('[data-vv-hud]');
     const zoomHostEl = mountEl.querySelector('[data-vv-zoom-host]');
     const fsHudBtn = mountEl.querySelector('[data-vv-fs]');
@@ -1111,12 +1176,109 @@ function _vvMountPlayerHost(ctx) {
     const muteBtn = mountEl.querySelector('[data-vv-mute]');
     const volSlider = mountEl.querySelector('[data-vv-vol]');
     const volLabel = mountEl.querySelector('[data-vv-vol-label]');
+    const subToggleInput = mountEl.querySelector('[data-vv-sub-toggle]');
+    const subWrapEl = mountEl.querySelector('[data-vv-sub-wrap]');
+    const subBrowseBtn = mountEl.querySelector('[data-vv-sub-browse]');
     const trackSel = mountEl.querySelector('[data-vv-track]');
     const captureBtn = mountEl.querySelector('[data-vv-capture]');
     const convertBtn = mountEl.querySelector('[data-vv-convert]');
     const specsEl = mountEl.querySelector('[data-vv-specs]');
 
-    _vvMountMediaElementInto(viewportEl || stageWrap, engine);
+    _vvMountMediaElementInto(mediaBoxEl || viewportEl || stageWrap, engine);
+
+    let lastSubRenderKey = '';
+    let lastCurSec = 0;
+    let lastLiveOverrides = null;
+
+    const getActiveSubtitles = () => {
+        const s = engine.subtitles;
+        return (s && Array.isArray(s.cues) && s.cues.length > 0) ? s : null;
+    };
+
+    const renderSubtitleAtSec = (curSec, force = false) => {
+        lastCurSec = Number(curSec) || 0;
+        if (!subLayerEl) return;
+        const activeSubs = getActiveSubtitles();
+        const enabled = state.prefs.videoSubtitles !== false;
+        const cueIdx = (enabled && activeSubs) ? _vvFindActiveSubtitleCueIndex(activeSubs, lastCurSec) : -1;
+        const nextKey = cueIdx >= 0 ? `on:${activeSubs.sourceName}:${activeSubs.movieName}:${cueIdx}` : 'off';
+        if (!force && nextKey === lastSubRenderKey) return;
+        lastSubRenderKey = nextKey;
+
+        if (cueIdx < 0) {
+            subLayerEl.hidden = true;
+            subLayerEl.innerHTML = '';
+            return;
+        }
+
+        const cue = activeSubs.cues[cueIdx];
+        const clampedRow = Math.max(1, Math.min(16, Number(cue.row) || 15));
+        // Maps gamemd.exe 16-row bottom-anchored subtitle zone (row 15 near bottom, 12 slightly higher)
+        const bottomPct = Math.max(3, Math.min(82, 4.5 + (15 - clampedRow) * 4.0));
+        const align = cue.align === 'left' || cue.align === 'right' ? cue.align : 'center';
+        const r = Math.max(0, Math.min(255, Number(cue.r) || 0));
+        const g = Math.max(0, Math.min(255, Number(cue.g) || 0));
+        const b = Math.max(0, Math.min(255, Number(cue.b) || 0));
+
+        subLayerEl.innerHTML = `<div class="video-subtitle-line align-${align}" style="bottom:${bottomPct.toFixed(2)}%"><span class="video-subtitle-box" style="color:rgb(${r},${g},${b})">${escapeHtml(cue.text)}</span></div>`;
+        subLayerEl.hidden = false;
+    };
+
+    const syncSubtitleControlsUi = () => {
+        const activeSubs = getActiveSubtitles();
+        const hasActiveSubs = !!activeSubs;
+        const subsEnabled = state.prefs.videoSubtitles !== false;
+        const curLocale = getCurrentLanguage() || 'en';
+        const nextTooltip = hasActiveSubs
+            ? t('tt_vv_subtitles_found', {
+                source: _vvFormatSubtitleOrigin(activeSubs),
+                count: activeSubs.cues.length.toLocaleString(curLocale)
+            })
+            : t('tt_vv_subtitles_none');
+        if (subToggleInput) {
+            subToggleInput.checked = subsEnabled;
+        }
+        if (subWrapEl) {
+            subWrapEl.classList.toggle('has-subs', hasActiveSubs);
+            subWrapEl.classList.toggle('no-subs', !hasActiveSubs);
+            subWrapEl.classList.toggle('active', subsEnabled && hasActiveSubs);
+            subWrapEl.setAttribute('data-tooltip', nextTooltip);
+        }
+        if (subBrowseBtn) {
+            subBrowseBtn.classList.toggle('active', !!engine.isManualSubtitles);
+        }
+        if (specsEl) {
+            specsEl.innerHTML = _vvBuildSpecsRowsHtml(engine.getVideoInfo(), entry, lastLiveOverrides, pane, activeSubs);
+        }
+        renderSubtitleAtSec(lastCurSec, true);
+    };
+
+    const syncSubtitleOverlayRect = (cssW = 0, cssH = 0) => {
+        if (!subLayerEl) return;
+        if (document.fullscreenElement === stageWrap && viewportEl) {
+            const vw = viewportEl.clientWidth || window.innerWidth || 1;
+            const vh = viewportEl.clientHeight || window.innerHeight || 1;
+            const pair = engine.getAspectPair();
+            const scale = Math.min(vw / pair.w, vh / pair.h);
+            const drawW = Math.max(1, Math.round(pair.w * scale));
+            const drawH = Math.max(1, Math.round(pair.h * scale));
+            const drawL = Math.round((vw - drawW) / 2);
+            const drawT = Math.round((vh - drawH) / 2);
+            subLayerEl.style.left = `${drawL}px`;
+            subLayerEl.style.top = `${drawT}px`;
+            subLayerEl.style.width = `${drawW}px`;
+            subLayerEl.style.height = `${drawH}px`;
+            subLayerEl.style.fontSize = `${Math.max(12, Math.min(48, Math.round(drawH * 0.044)))}px`;
+            return;
+        }
+        if (cssW > 0 && cssH > 0) {
+            subLayerEl.style.left = '0';
+            subLayerEl.style.top = '0';
+            subLayerEl.style.width = `${cssW}px`;
+            subLayerEl.style.height = `${cssH}px`;
+            subLayerEl.style.fontSize = `${Math.max(9.5, Math.min(44, Math.round(cssH * 0.044 * 2) / 2))}px`;
+        }
+    };
 
     // Zoom control (Fit / 100% reset / - / + / Ctrl+Wheel / Ctrl+0 / Ctrl+1)
     let zoomPct = 100;
@@ -1137,6 +1299,16 @@ function _vvMountPlayerHost(ctx) {
             el.style.transform = '';
             el.style.left = '';
             el.style.top = '';
+            if (mediaBoxEl) {
+                mediaBoxEl.style.width = '';
+                mediaBoxEl.style.height = '';
+                mediaBoxEl.style.left = '';
+                mediaBoxEl.style.top = '';
+            }
+            syncSubtitleOverlayRect();
+            requestAnimationFrame(() => {
+                if (!ctx.disposed && document.fullscreenElement === stageWrap) syncSubtitleOverlayRect();
+            });
             return;
         }
         const pair = engine.getAspectPair();
@@ -1161,11 +1333,19 @@ function _vvMountPlayerHost(ctx) {
 
         const physW = Math.max(1, Math.round(natW * scale));
         const physH = Math.max(1, Math.round(natH * scale));
-        el.style.width = `${physW / dpr}px`;
-        el.style.height = `${physH / dpr}px`;
-        snapElementToPixel(el);
+        const cssW = physW / dpr;
+        const cssH = physH / dpr;
+        el.style.width = `${cssW}px`;
+        el.style.height = `${cssH}px`;
+        if (mediaBoxEl) {
+            mediaBoxEl.style.width = `${cssW}px`;
+            mediaBoxEl.style.height = `${cssH}px`;
+        }
+        syncSubtitleOverlayRect(cssW, cssH);
+        const snapTarget = mediaBoxEl || el;
+        snapElementToPixel(snapTarget);
         requestAnimationFrame(() => {
-            if (!ctx.disposed && document.fullscreenElement !== stageWrap) snapElementToPixel(el);
+            if (!ctx.disposed && document.fullscreenElement !== stageWrap) snapElementToPixel(snapTarget);
         });
     };
 
@@ -1222,10 +1402,12 @@ function _vvMountPlayerHost(ctx) {
                 if (ctx.disposed) return;
                 if (!defaultZoomApplied && !userAdjustedZoom) {
                     initDefaultZoom();
+                } else if (document.fullscreenElement === stageWrap) {
+                    syncSubtitleOverlayRect();
                 } else if (isFitMode) {
                     applyVideoZoom();
-                } else if (engine.mediaEl && document.fullscreenElement !== stageWrap) {
-                    snapElementToPixel(engine.mediaEl);
+                } else if (engine.mediaEl) {
+                    snapElementToPixel(mediaBoxEl || engine.mediaEl);
                 }
             });
         });
@@ -1237,7 +1419,7 @@ function _vvMountPlayerHost(ctx) {
         if (dprChanged) {
             applyVideoZoom();
         } else if (engine.mediaEl && document.fullscreenElement !== stageWrap) {
-            snapElementToPixel(engine.mediaEl);
+            snapElementToPixel(mediaBoxEl || engine.mediaEl);
         }
     });
 
@@ -1356,7 +1538,58 @@ function _vvMountPlayerHost(ctx) {
         if (loopBtn) {
             loopBtn.classList.toggle('active', loop);
         }
+        syncSubtitleControlsUi();
     };
+
+    if (subToggleInput) {
+        subToggleInput.addEventListener('change', (e) => {
+            e.stopPropagation();
+            state.prefs.videoSubtitles = !!subToggleInput.checked;
+            _vvSyncPrefsToAllPlayers();
+            savePersistedState();
+        });
+    }
+    if (subBrowseBtn) {
+        subBrowseBtn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (document.fullscreenElement === stageWrap && document.exitFullscreen) {
+                await document.exitFullscreen().catch(() => {});
+            }
+            const pickRes = await showPickVideoSubtitleDialog({
+                initialLocation: pane && pane.location ? cloneLocation(pane.location) : null,
+                movieName: (entry && entry.name) || engine.fileName,
+                isManualOverride: !!engine.isManualSubtitles
+            });
+            if (!pickRes || ctx.disposed) return;
+            if (pickRes.mode === 'auto') {
+                engine.subtitles = engine.autoSubtitles || null;
+                engine.isManualSubtitles = false;
+                syncSubtitleControlsUi();
+                showNotification(t('vv_sub_reset_auto_toast'), 'info', 2600);
+            } else if (pickRes.mode === 'manual' && pickRes.track) {
+                engine.subtitles = pickRes.track;
+                engine.isManualSubtitles = true;
+                if (state.prefs.videoSubtitles === false) {
+                    state.prefs.videoSubtitles = true;
+                    _vvSyncPrefsToAllPlayers();
+                    savePersistedState();
+                } else {
+                    syncSubtitleControlsUi();
+                }
+                const curLocale = getCurrentLanguage() || 'en';
+                showNotification(
+                    t('vv_sub_loaded_toast', {
+                        source: _vvFormatSubtitleOrigin(pickRes.track),
+                        movie: pickRes.track.movieName,
+                        count: pickRes.track.cues.length.toLocaleString(curLocale)
+                    }),
+                    'success',
+                    3500
+                );
+            }
+        });
+    }
+    syncSubtitleControlsUi();
 
     if (muteBtn) {
         muteBtn.addEventListener('click', (e) => {
@@ -1490,6 +1723,14 @@ function _vvMountPlayerHost(ctx) {
             engine.togglePlayback();
             return;
         }
+        if (!ctrl && !shift && (e.key === 'c' || e.key === 'C') && tag !== 'button') {
+            e.preventDefault();
+            e.stopPropagation();
+            state.prefs.videoSubtitles = state.prefs.videoSubtitles === false;
+            _vvSyncPrefsToAllPlayers();
+            savePersistedState();
+            return;
+        }
         if (ctrl && !shift && (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0')) {
             e.preventDefault();
             e.stopPropagation();
@@ -1576,10 +1817,12 @@ function _vvMountPlayerHost(ctx) {
                 seekSlider.max = String(snap.seekMax);
                 seekSlider.value = String(snap.seekValue);
             }
+            renderSubtitleAtSec(snap.curSec);
         },
         onMetadata(liveInfo, overrides) {
+            lastLiveOverrides = overrides || null;
             if (specsEl) {
-                specsEl.innerHTML = _vvBuildSpecsRowsHtml(liveInfo, entry, overrides, pane);
+                specsEl.innerHTML = _vvBuildSpecsRowsHtml(liveInfo, entry, overrides, pane, getActiveSubtitles());
             }
             if (!userAdjustedZoom) {
                 initDefaultZoom();
@@ -1721,6 +1964,7 @@ async function _vvRenderVideoViewer(pane, entry, mountEl, opts = null) {
     const info = (session && session.info) ? session.info : {};
     const streamUrl = (session && session.streamUrl) ? String(session.streamUrl) : null;
     const isHtml5 = !!(info.isNativeHtml5 && streamUrl);
+    const subtitles = (session && session.subtitles) ? session.subtitles : null;
 
     const engine = _vvCreatePlayerEngine({
         sessionId,
@@ -1729,6 +1973,7 @@ async function _vvRenderVideoViewer(pane, entry, mountEl, opts = null) {
         info,
         streamUrl,
         isHtml5,
+        subtitles,
         fileName: entry.name,
         entry,
         opts,
@@ -1955,7 +2200,7 @@ async function _vvProbeHtml5VideoMetadata(target, timeoutMs = 2500) {
     let sessionId = null;
     let videoEl = null;
     try {
-        const session = await api.openVideoSession({ target });
+        const session = await api.openVideoSession({ target, includeSubtitles: false });
         sessionId = session && session.sessionId ? session.sessionId : null;
         const streamUrl = session && session.streamUrl ? session.streamUrl : null;
         if (!streamUrl) return null;

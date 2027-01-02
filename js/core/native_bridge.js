@@ -830,8 +830,8 @@ export const api = {
         return this.inspectVideo(args);
     },
 
-    openVideoSession({ target }) {
-        return _bridgeInvoke('open_video_session', { target });
+    openVideoSession({ target, includeSubtitles = true }) {
+        return _bridgeInvoke('open_video_session', { target, includeSubtitles: includeSubtitles !== false });
     },
     open_video_session(args) {
         return this.openVideoSession(args);
@@ -842,6 +842,24 @@ export const api = {
     },
     close_video_session(args) {
         return this.closeVideoSession(args);
+    },
+
+    loadVideoSubtitlesFromTarget({ subtitleTarget, movieName, overrideMovieKey = null }) {
+        return _bridgeInvoke('load_video_subtitles_from_target', {
+            subtitleTarget,
+            movieName,
+            overrideMovieKey: overrideMovieKey || null
+        });
+    },
+    load_video_subtitles_from_target(args) {
+        return this.loadVideoSubtitlesFromTarget(args);
+    },
+
+    pickVideoSubtitleFile({ defaultDir = null } = {}) {
+        return _bridgeInvoke('pick_video_subtitle_file', { defaultDir });
+    },
+    pick_video_subtitle_file(args) {
+        return this.pickVideoSubtitleFile(args);
     },
 
     decodeVideoFrame({ sessionId, frameIndex }) {

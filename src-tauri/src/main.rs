@@ -333,10 +333,12 @@ fn main() {
             commands::inspect::parse_lmd,
             commands::inspect::parse_gmd,
             commands::inspect::parse_gmc,
-            // Video playback sessions, frame extraction, streaming conversion, demux & preflight (19)
+            // Video playback sessions, subtitles, frame extraction, streaming conversion, demux & preflight (21)
             commands::video::inspect_video,
             commands::video::open_video_session,
             commands::video::close_video_session,
+            commands::video::load_video_subtitles_from_target,
+            commands::video::pick_video_subtitle_file,
             commands::video::decode_video_frame,
             commands::video::decode_video_audio_wav,
             commands::video::save_video_frame_png,

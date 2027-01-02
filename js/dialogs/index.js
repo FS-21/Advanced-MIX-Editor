@@ -40,7 +40,8 @@ export {
 } from './audio_dialogs.js';
 
 export {
-    showConvertVideoDialog
+    showConvertVideoDialog,
+    showPickVideoSubtitleDialog
 } from './video_dialogs.js';
 
 export {

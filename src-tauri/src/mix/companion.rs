@@ -95,6 +95,7 @@ enum CompanionExt {
     Hva,
     Vpl,
     ArtIni,
+    Subtitle,
 }
 
 impl CompanionExt {
@@ -113,6 +114,10 @@ impl CompanionExt {
                 || name.eq_ignore_ascii_case("artmd.ini"))
         {
             Some(CompanionExt::ArtIni)
+        } else if name.eq_ignore_ascii_case("subtitlemd.txt")
+            || name.eq_ignore_ascii_case("subtitle.txt")
+        {
+            Some(CompanionExt::Subtitle)
         } else {
             None
         }
@@ -800,7 +805,7 @@ impl ScopeCollector {
                 match ext {
                     CompanionExt::Hva => ordered_hvas.push((name.to_string(), path_str)),
                     CompanionExt::Vpl => ordered_vpls.push((name.to_string(), path_str)),
-                    CompanionExt::Vxl | CompanionExt::ArtIni => {}
+                    CompanionExt::Vxl | CompanionExt::ArtIni | CompanionExt::Subtitle => {}
                 }
             }
         }
@@ -1059,7 +1064,7 @@ impl ScopeCollector {
                     let list = match ext {
                         CompanionExt::Hva => &d.ordered_hvas,
                         CompanionExt::Vpl => &d.ordered_vpls,
-                        CompanionExt::Vxl | CompanionExt::ArtIni => continue,
+                        CompanionExt::Vxl | CompanionExt::ArtIni | CompanionExt::Subtitle => continue,
                     };
                     for (name, full_path) in list {
                         if out.len() >= cap {
@@ -1495,6 +1500,133 @@ pub fn find_vxl_for_hva(
         ScopeCollector::build_standard(hva_target, location, partner, profile_dir, extra_profiles);
     let candidate = format!("{stem}.vxl");
     collector.find_exact(&candidate, CompanionExt::Vxl)
+}
+
+/// Discovers candidate Westwood movie subtitle files (`subtitlemd.txt`, `subtitle.txt`)
+/// associated with a video target in strict priority order:
+/// - Loose files in the video's folder (or root MIX's folder),
+/// - The video's own MIX archive (current nested container, ancestors, and sub-MIXes),
+/// - Sibling `.mix` / `.mmx` / `.yro` archives in that folder (including hash-only archives).
+pub fn discover_video_subtitle_files(target: &MediaTarget) -> Vec<DiscoveredCompanion> {
+    const CANDIDATE_NAMES: &[&str] = &["subtitlemd.txt", "subtitle.txt"];
+
+    let mut collector = ScopeCollector::new();
+
+    match target {
+        MediaTarget::Disk { path } => {
+            if let Some(parent_dir) = Path::new(path).parent() {
+                collector.add_directory(parent_dir, "current folder", None);
+            }
+        }
+        MediaTarget::MixEntry {
+            root_path,
+            nested_chain,
+            ..
+        } => {
+            // Loose subtitle files in the folder where the root MIX lives take top priority.
+            let parent_dir = Path::new(root_path).parent();
+            if let Some(dir) = parent_dir {
+                if dir.is_dir() {
+                    if let Ok(rd) = std::fs::read_dir(dir) {
+                        let mut loose_files: HashMap<String, (String, String)> = HashMap::new();
+                        for entry in rd.flatten() {
+                            let p = entry.path();
+                            let Ok(meta) = entry.metadata() else {
+                                continue;
+                            };
+                            if !meta.is_file() || meta.len() == 0 {
+                                continue;
+                            }
+                            let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
+                                continue;
+                            };
+                            if CompanionExt::from_name(name) == Some(CompanionExt::Subtitle) {
+                                let path_str = strip_windows_verbatim(&p.to_string_lossy());
+                                loose_files.insert(
+                                    name.to_ascii_lowercase(),
+                                    (name.to_string(), path_str),
+                                );
+                            }
+                        }
+                        if !loose_files.is_empty() {
+                            collector.scopes.push(SearchScope::Dir(DirScope {
+                                origin_label: "current folder".to_string(),
+                                files: loose_files,
+                                ordered_hvas: Vec::new(),
+                                ordered_vpls: Vec::new(),
+                            }));
+                        }
+                    }
+                }
+            }
+
+            // Next check the video's own MIX archive (current nested window, sub-MIXes, and parent MIXes).
+            let own_mix_label = Path::new(root_path)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "current MIX".to_string());
+            collector.add_mix_location(
+                root_path,
+                nested_chain,
+                &own_mix_label,
+                "parent MIX",
+                true,
+            );
+
+            // Finally scan sibling .mix / .mmx / .yro archives in the same folder (dedup skips own MIX).
+            if let Some(dir) = parent_dir {
+                collector.add_directory(dir, "current folder", None);
+            }
+        }
+        MediaTarget::BagEntry { .. } | MediaTarget::BuiltinPalette { .. } => return Vec::new(),
+    }
+
+    let mut results: Vec<DiscoveredCompanion> = Vec::new();
+    let mut seen_targets: HashSet<String> = HashSet::new();
+
+    for scope in &collector.scopes {
+        match scope {
+            SearchScope::Dir(d) => {
+                for &cand in CANDIDATE_NAMES {
+                    if let Some((orig_name, full_path)) = d.files.get(cand) {
+                        let item = DiscoveredCompanion {
+                            name: orig_name.clone(),
+                            origin_label: d.origin_label.clone(),
+                            target: MediaTarget::Disk {
+                                path: full_path.clone(),
+                            },
+                        };
+                        if seen_targets.insert(target_dedup_key(&item.target)) {
+                            results.push(item);
+                        }
+                    }
+                }
+            }
+            SearchScope::Mix(m) => {
+                for &cand in CANDIDATE_NAMES {
+                    if let Some((entry_id, entry_name)) =
+                        m.window.lookup(cand, CompanionExt::Subtitle)
+                    {
+                        let item = DiscoveredCompanion {
+                            name: entry_name.clone(),
+                            origin_label: m.origin_label.clone(),
+                            target: MediaTarget::MixEntry {
+                                root_path: m.root_path.clone(),
+                                nested_chain: m.window.nested_chain.clone(),
+                                entry_id,
+                                entry_name,
+                            },
+                        };
+                        if seen_targets.insert(target_dedup_key(&item.target)) {
+                            results.push(item);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    results
 }
 
 #[cfg(test)]

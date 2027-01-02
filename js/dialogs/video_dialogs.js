@@ -3,19 +3,29 @@
  */
 
 import {
+    ICONS,
     VIDEO_OUTPUT_FORMATS,
     VIDEO_QUALITY_PRESETS
 } from '../core/constants.js';
 import { api } from '../core/native_bridge.js';
-import { isBagLocation, formatBytes, getDialogPref, saveDialogPref } from '../core/state.js';
+import {
+    cloneLocation,
+    isMixLocation,
+    isBagLocation,
+    formatBytes,
+    getDialogPref,
+    saveDialogPref
+} from '../core/state.js';
 import { escapeHtml } from '../core/ui.js';
 import { t, getCurrentLanguage } from '../i18n/index.js';
 import {
     _dlgMountDialog,
     _dlgRunModal,
     _dlgRenderDestPickerHtml,
-    _dlgBindDestPicker
+    _dlgBindDestPicker,
+    _dlgDefaultBrowseDir
 } from './dialog_base.js';
+import { joinDiskPath, dirnameOfPath } from '../explorer/operations.js';
 
 const _VDLG_VQA_MAX_FRAMES = 65535;
 const _VDLG_VQA_FINF_LIMIT = 512 * 1024 * 1024;
@@ -1318,5 +1328,417 @@ export function showConvertVideoDialog({
             fmtSel.focus();
             validate();
         });
+    });
+}
+
+/* ==========================================================================
+   MANUAL VIDEO SUBTITLE PICKER (FOLDERS & MIX ARCHIVES)
+   ========================================================================== */
+
+function _vdlgFormatBrowseLoc(loc) {
+    if (!loc || typeof loc !== 'object') return '';
+    if (isMixLocation(loc)) {
+        const chain = Array.isArray(loc.nestedChain)
+            ? loc.nestedChain.map((s) => String(s && s.name ? s.name : '')).filter(Boolean)
+            : [];
+        return chain.length > 0 ? `MIX: ${loc.rootPath} > ${chain.join(' > ')}` : `MIX: ${loc.rootPath}`;
+    }
+    return String(loc.path || '');
+}
+
+function _vdlgIsSubtitleLikeName(name) {
+    const lower = String(name || '').toLowerCase();
+    return lower === 'subtitlemd.txt' || lower === 'subtitle.txt';
+}
+
+function _vdlgMatchesFilter(name, rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    if (!q) return true;
+    const text = String(name || '').toLowerCase();
+    if (!q.includes('*') && !q.includes('?')) {
+        return text.includes(q);
+    }
+    const escaped = q.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    try {
+        return new RegExp(`^${escaped}$`, 'i').test(text);
+    } catch (_) {
+        return text.includes(q);
+    }
+}
+
+function _vdlgEntryToSubtitleTarget(loc, entry) {
+    if (!loc || !entry) return null;
+    if (isMixLocation(loc)) {
+        const chain = Array.isArray(loc.nestedChain)
+            ? loc.nestedChain.map((s) => ({ id: Number(s.id) >>> 0, name: String(s.name || '') }))
+            : [];
+        return {
+            kind: 'mixEntry',
+            rootPath: loc.rootPath,
+            nestedChain: chain,
+            entryId: Number(entry.id) >>> 0,
+            entryName: String(entry.name || '')
+        };
+    }
+    return {
+        kind: 'disk',
+        path: joinDiskPath(loc.path, entry.name)
+    };
+}
+
+export function showPickVideoSubtitleDialog({
+    initialLocation = null,
+    movieName = '',
+    isManualOverride = false
+} = {}) {
+    const safeStartLoc = _vdlgSafeDestLocation(initialLocation)
+        ? cloneLocation(_vdlgSafeDestLocation(initialLocation))
+        : null;
+    const locale = getCurrentLanguage() || 'en';
+    const cleanMovieName = String(movieName || '');
+
+    const dialog = _dlgMountDialog({
+        title: t('dlg_sub_title', { name: cleanMovieName }),
+        dialogClass: 'dialog-wide',
+        bodyHtml: `
+            <div class="sub-picker-toolbar">
+                <button type="button" class="btn btn-sm" id="subPickUp" disabled data-tooltip="${escapeHtml(t('dlg_sub_up'))}">${ICONS.arrowUp}</button>
+                <div class="dialog-path-pill sub-picker-path" id="subPickPath"></div>
+                <button type="button" class="btn btn-sm" id="subPickFolder">${ICONS.folder}<span>${escapeHtml(t('dlg_sub_btn_folder'))}</span></button>
+                <button type="button" class="btn btn-sm" id="subPickMix">${ICONS.mix}<span>${escapeHtml(t('dlg_sub_btn_mix'))}</span></button>
+                <button type="button" class="btn btn-sm btn-primary" id="subPickDiskFile">${ICONS.text}<span>${escapeHtml(t('dlg_sub_btn_disk_file'))}</span></button>
+            </div>
+            <div class="sub-picker-filter-row">
+                <input type="text" id="subPickFilter" class="input-dark" placeholder="${escapeHtml(t('dlg_sub_filter_ph'))}" autocomplete="off" spellcheck="false">
+                <label class="sub-picker-all-chk">
+                    <input type="checkbox" id="subPickShowAll">
+                    <span>${escapeHtml(t('dlg_sub_show_all'))}</span>
+                </label>
+            </div>
+            <div class="sub-picker-list" id="subPickList" role="listbox"></div>
+            <div class="sub-picker-status" id="subPickStatus">${escapeHtml(t('dlg_sub_hint_select'))}</div>
+            <div class="sub-picker-override-row" id="subPickOverrideRow" hidden>
+                <label for="subPickMovieSel" id="subPickOverrideLabel"></label>
+                <select id="subPickMovieSel" class="select-dark"></select>
+            </div>
+            <div class="dialog-error-msg" id="subPickErr"></div>
+        `,
+        footerHtml: `
+            ${isManualOverride ? `<button type="button" class="btn btn-cancel" id="subPickBtnAuto" style="margin-right:auto;">${escapeHtml(t('dlg_sub_btn_auto'))}</button>` : ''}
+            <button type="button" class="btn btn-cancel" id="dlgBtnCancel">${escapeHtml(t('dlg_btn_cancel'))}</button>
+            <button type="button" class="btn btn-accent" id="dlgBtnOk" disabled>${escapeHtml(t('dlg_sub_btn_load'))}</button>
+        `
+    });
+    dialog.style.width = 'min(740px, 92vw)';
+    dialog.style.maxWidth = '94vw';
+
+    return _dlgRunModal(dialog, null, (finish) => {
+        const upBtn = dialog.querySelector('#subPickUp');
+        const pathEl = dialog.querySelector('#subPickPath');
+        const folderBtn = dialog.querySelector('#subPickFolder');
+        const mixBtn = dialog.querySelector('#subPickMix');
+        const diskFileBtn = dialog.querySelector('#subPickDiskFile');
+        const filterInput = dialog.querySelector('#subPickFilter');
+        const showAllChk = dialog.querySelector('#subPickShowAll');
+        const listEl = dialog.querySelector('#subPickList');
+        const statusEl = dialog.querySelector('#subPickStatus');
+        const overrideRow = dialog.querySelector('#subPickOverrideRow');
+        const overrideLabel = dialog.querySelector('#subPickOverrideLabel');
+        const movieSel = dialog.querySelector('#subPickMovieSel');
+        const errEl = dialog.querySelector('#subPickErr');
+        const btnAuto = dialog.querySelector('#subPickBtnAuto');
+        const btnOk = dialog.querySelector('#dlgBtnOk');
+        const btnCancel = dialog.querySelector('#dlgBtnCancel');
+
+        let currentLoc = safeStartLoc;
+        let parentLoc = null;
+        let rawEntries = [];
+        let selectedRowKey = '';
+        let activeSubtitleTarget = null;
+        let resolvedTrack = null;
+        let navSeq = 0;
+        let probeSeq = 0;
+
+        const setStatus = (msg, kind = 'idle') => {
+            statusEl.textContent = msg;
+            statusEl.className = `sub-picker-status is-${kind}`;
+        };
+
+        const clearProbeState = (keepHint = true) => {
+            activeSubtitleTarget = null;
+            resolvedTrack = null;
+            overrideRow.hidden = true;
+            movieSel.innerHTML = '';
+            errEl.textContent = '';
+            btnOk.disabled = true;
+            if (keepHint) setStatus(t('dlg_sub_hint_select'), 'idle');
+        };
+
+        const probeTarget = async (target, overrideKey = null, autoCommitOnMatch = false) => {
+            if (!target) return;
+            const seq = ++probeSeq;
+            activeSubtitleTarget = target;
+            resolvedTrack = null;
+            errEl.textContent = '';
+            btnOk.disabled = true;
+            if (!overrideKey) {
+                overrideRow.hidden = true;
+                movieSel.innerHTML = '';
+            }
+            setStatus(t('dlg_sub_probing'), 'loading');
+
+            try {
+                const res = await api.loadVideoSubtitlesFromTarget({
+                    subtitleTarget: target,
+                    movieName: cleanMovieName,
+                    overrideMovieKey: overrideKey
+                });
+                if (seq !== probeSeq) return;
+
+                const srcDisplay = res.originLabel
+                    ? `${res.sourceName} (${res.originLabel === 'current folder' ? t('vv_sub_origin_folder') : res.originLabel})`
+                    : res.sourceName;
+
+                if (res.track && Array.isArray(res.track.cues) && res.track.cues.length > 0) {
+                    resolvedTrack = res.track;
+                    btnOk.disabled = false;
+                    setStatus(
+                        t('dlg_sub_matched', {
+                            movie: res.track.movieName,
+                            count: res.track.cues.length.toLocaleString(locale),
+                            source: srcDisplay
+                        }),
+                        'ok'
+                    );
+                    if (autoCommitOnMatch) {
+                        finish({ mode: 'manual', track: resolvedTrack });
+                    }
+                    return;
+                }
+
+                const avail = Array.isArray(res.availableMovies) ? res.availableMovies : [];
+                if (avail.length > 0) {
+                    setStatus(
+                        t('dlg_sub_no_match_pick', {
+                            name: cleanMovieName,
+                            count: avail.length.toLocaleString(locale)
+                        }),
+                        'warn'
+                    );
+                    overrideLabel.textContent = srcDisplay;
+                    movieSel.innerHTML = [
+                        `<option value="">${escapeHtml(t('dlg_sub_pick_movie_ph'))}</option>`,
+                        ...avail.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`)
+                    ].join('');
+                    overrideRow.hidden = false;
+                    return;
+                }
+
+                setStatus(t('dlg_sub_no_blocks', { source: srcDisplay }), 'error');
+            } catch (err) {
+                if (seq !== probeSeq) return;
+                errEl.textContent = err && err.message ? err.message : t('vv_load_error');
+                setStatus(t('dlg_sub_hint_select'), 'idle');
+            }
+        };
+
+        const renderEntries = () => {
+            const q = filterInput.value;
+            const showAll = !!showAllChk.checked;
+            const dirs = [];
+            const mixes = [];
+            const subFiles = [];
+            const otherFiles = [];
+
+            for (let i = 0; i < rawEntries.length; i++) {
+                const e = rawEntries[i];
+                if (!e || !e.name) continue;
+                if (!_vdlgMatchesFilter(e.name, q)) continue;
+                if (e.isDir) {
+                    dirs.push(e);
+                } else if (e.isMix) {
+                    mixes.push(e);
+                } else if (_vdlgIsSubtitleLikeName(e.name)) {
+                    subFiles.push(e);
+                } else {
+                    const lower = String(e.name).toLowerCase();
+                    if (showAll || lower.endsWith('.txt')) {
+                        otherFiles.push(e);
+                    }
+                }
+            }
+
+            const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base' });
+            dirs.sort(byName);
+            mixes.sort(byName);
+            subFiles.sort(byName);
+            otherFiles.sort(byName);
+
+            const ordered = [...dirs, ...mixes, ...subFiles, ...otherFiles];
+            if (ordered.length === 0) {
+                listEl.innerHTML = `<div class="sub-picker-empty">${escapeHtml(t('dlg_sub_empty_dir'))}</div>`;
+                return;
+            }
+
+            listEl.innerHTML = ordered.map((e, idx) => {
+                const rowKey = e.id !== null && e.id !== undefined ? `${e.id}:${e.name}` : e.name;
+                const isSelected = rowKey === selectedRowKey;
+                const isSub = !e.isDir && !e.isMix && _vdlgIsSubtitleLikeName(e.name);
+                const iconHtml = e.isDir ? ICONS.folder : (e.isMix ? ICONS.mix : ICONS.text);
+                const cls = [
+                    'sub-picker-row',
+                    e.isDir ? 'is-dir' : '',
+                    e.isMix ? 'is-mix' : '',
+                    isSub ? 'is-sub-match' : '',
+                    isSelected ? 'selected' : ''
+                ].filter(Boolean).join(' ');
+                const sizeText = e.isDir ? '' : formatBytes(Number(e.size) || 0);
+                return `
+                    <div class="${cls}" data-sub-idx="${idx}" data-sub-key="${escapeHtml(rowKey)}" role="option" aria-selected="${isSelected ? 'true' : 'false'}">
+                        <span class="sub-picker-icon">${iconHtml}</span>
+                        <span class="sub-picker-name">${escapeHtml(e.name)}</span>
+                        ${e.isMix ? '<span class="sub-picker-badge">MIX</span>' : ''}
+                        <span class="sub-picker-size">${escapeHtml(sizeText)}</span>
+                    </div>
+                `;
+            }).join('');
+
+            listEl.querySelectorAll('[data-sub-idx]').forEach((rowEl) => {
+                const idx = Number(rowEl.getAttribute('data-sub-idx'));
+                const entry = ordered[idx];
+                if (!entry) return;
+                const rowKey = rowEl.getAttribute('data-sub-key') || '';
+
+                rowEl.addEventListener('click', () => {
+                    selectedRowKey = rowKey;
+                    listEl.querySelectorAll('.sub-picker-row.selected').forEach((r) => {
+                        r.classList.remove('selected');
+                        r.setAttribute('aria-selected', 'false');
+                    });
+                    rowEl.classList.add('selected');
+                    rowEl.setAttribute('aria-selected', 'true');
+                    if (entry.isDir || entry.isMix) {
+                        clearProbeState(true);
+                    } else {
+                        const target = _vdlgEntryToSubtitleTarget(currentLoc, entry);
+                        probeTarget(target, null, false);
+                    }
+                });
+
+                rowEl.addEventListener('dblclick', () => {
+                    if (entry.isDir && currentLoc && !isMixLocation(currentLoc)) {
+                        navigateTo({ kind: 'dir', path: joinDiskPath(currentLoc.path, entry.name) });
+                    } else if (entry.isMix) {
+                        if (isMixLocation(currentLoc)) {
+                            const nextChain = [
+                                ...(Array.isArray(currentLoc.nestedChain) ? currentLoc.nestedChain : []),
+                                { id: Number(entry.id) >>> 0, name: String(entry.name || '') }
+                            ];
+                            navigateTo({ kind: 'mix', rootPath: currentLoc.rootPath, nestedChain: nextChain });
+                        } else if (currentLoc) {
+                            navigateTo({ kind: 'mix', rootPath: joinDiskPath(currentLoc.path, entry.name), nestedChain: [] });
+                        }
+                    } else {
+                        const target = _vdlgEntryToSubtitleTarget(currentLoc, entry);
+                        probeTarget(target, null, true);
+                    }
+                });
+            });
+        };
+
+        const navigateTo = async (loc) => {
+            if (!loc) return;
+            const seq = ++navSeq;
+            errEl.textContent = '';
+            selectedRowKey = '';
+            clearProbeState(true);
+            listEl.innerHTML = `<div class="sub-picker-empty">${escapeHtml(t('dlg_sub_loading'))}</div>`;
+
+            try {
+                const res = await api.list_location({ location: cloneLocation(loc), verifyChecksum: false });
+                if (seq !== navSeq) return;
+                currentLoc = cloneLocation(res.location);
+                parentLoc = res.parentLocation ? cloneLocation(res.parentLocation) : null;
+                rawEntries = Array.isArray(res.entries) ? res.entries : [];
+                const display = _vdlgFormatBrowseLoc(currentLoc);
+                pathEl.textContent = display;
+                pathEl.setAttribute('data-tooltip', display);
+                upBtn.disabled = !parentLoc;
+                renderEntries();
+            } catch (err) {
+                if (seq !== navSeq) return;
+                errEl.textContent = err && err.message ? err.message : t('vv_load_error');
+                listEl.innerHTML = `<div class="sub-picker-empty">${escapeHtml(t('dlg_sub_empty_dir'))}</div>`;
+            }
+        };
+
+        upBtn.addEventListener('click', () => {
+            if (parentLoc) navigateTo(parentLoc);
+        });
+
+        folderBtn.addEventListener('click', async () => {
+            try {
+                const picked = await api.pick_folder({ defaultDir: _dlgDefaultBrowseDir(currentLoc) });
+                if (picked) {
+                    navigateTo({ kind: 'dir', path: picked });
+                }
+            } catch (_) {}
+        });
+
+        mixBtn.addEventListener('click', async () => {
+            try {
+                const picked = await api.pick_mix_files({
+                    defaultDir: _dlgDefaultBrowseDir(currentLoc),
+                    multiple: false
+                });
+                const mixPath = Array.isArray(picked) ? picked[0] : picked;
+                if (mixPath) {
+                    navigateTo({ kind: 'mix', rootPath: mixPath, nestedChain: [] });
+                }
+            } catch (_) {}
+        });
+
+        diskFileBtn.addEventListener('click', async () => {
+            try {
+                const picked = await api.pickVideoSubtitleFile({ defaultDir: _dlgDefaultBrowseDir(currentLoc) });
+                if (!picked) return;
+                const parent = dirnameOfPath(picked);
+                if (parent) {
+                    await navigateTo({ kind: 'dir', path: parent });
+                }
+                await probeTarget({ kind: 'disk', path: picked }, null, false);
+            } catch (err) {
+                errEl.textContent = err && err.message ? err.message : t('vv_load_error');
+            }
+        });
+
+        filterInput.addEventListener('input', renderEntries);
+        showAllChk.addEventListener('change', renderEntries);
+
+        movieSel.addEventListener('change', () => {
+            const chosen = String(movieSel.value || '').trim();
+            if (!chosen || !activeSubtitleTarget) {
+                resolvedTrack = null;
+                btnOk.disabled = true;
+                return;
+            }
+            probeTarget(activeSubtitleTarget, chosen, false);
+        });
+
+        if (btnAuto) {
+            btnAuto.addEventListener('click', () => finish({ mode: 'auto' }));
+        }
+        btnOk.addEventListener('click', () => {
+            if (!resolvedTrack) return;
+            finish({ mode: 'manual', track: resolvedTrack });
+        });
+        btnCancel.addEventListener('click', () => finish(null));
+
+        if (currentLoc) {
+            navigateTo(currentLoc);
+        } else {
+            listEl.innerHTML = `<div class="sub-picker-empty">${escapeHtml(t('dlg_sub_empty_dir'))}</div>`;
+        }
+        requestAnimationFrame(() => filterInput.focus());
     });
 }

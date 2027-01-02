@@ -1008,12 +1008,42 @@ async function _mainBootstrap() {
         showNotification(err && err.message ? err.message : t('main_startup_error'), 'error', 6000);
     }
 
-    // Sync file association status, OS clipboard probe, window title summary, and inspector slot
+    // Sync file association status, OS clipboard probe, window/view focus state, window title summary, and inspector slot
     syncFileAssociationsMenuState();
     refreshOsClipboardProbe();
+    const _syncWindowFocusUi = () => {
+        const unfocused = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
+        document.body.classList.toggle('window-unfocused', unfocused);
+    };
+    const _isOutsidePaneFocusTarget = (el) => {
+        if (!el || !el.closest) return false;
+        if (el.closest('#inspectorCloseBtn, .pip-close-btn')) return false;
+        const drawer = el.closest('#inspectorDrawer');
+        if (drawer && !drawer.classList.contains('collapsed')) return true;
+        return Boolean(el.closest('.pip-window'));
+    };
+    const _syncPaneFocusOutsideUi = (targetEl) => {
+        if (!targetEl || !targetEl.closest) return;
+        if (_isOutsidePaneFocusTarget(targetEl)) {
+            document.body.classList.add('pane-focus-outside');
+        } else if (targetEl.closest('.explorer-pane, .search-tab, .chrome-tab-strip, #toolbar, #menuBar, #inspectorCloseBtn, .pip-close-btn')) {
+            document.body.classList.remove('pane-focus-outside');
+        }
+    };
+    _syncWindowFocusUi();
     window.addEventListener('focus', () => {
+        document.body.classList.remove('window-unfocused');
         refreshOsClipboardProbe();
     });
+    window.addEventListener('blur', () => {
+        document.body.classList.add('window-unfocused');
+    });
+    document.addEventListener('focusin', (e) => {
+        _syncPaneFocusOutsideUi(e.target);
+    });
+    document.addEventListener('mousedown', (e) => {
+        _syncPaneFocusOutsideUi(e.target);
+    }, true);
     syncWindowSummary();
     updateStatusBar();
     updateToolbarState();

@@ -728,6 +728,7 @@ function _uiMatchesFilter(entry, filterText) {
         try {
             const re = new RegExp(`^${escaped}$`, 'i');
             if (re.test(name)) return true;
+            if (idHex && re.test(idHex)) return true;
         } catch (_) {}
     }
     return name.includes(q) || (idHex && idHex.includes(q));
@@ -1451,6 +1452,8 @@ function _uiSetDrawerOpenState(nextOpen, opts = {}) {
             drawer.style.width = `${Math.min(1400, Math.round(state.prefs.inspectorWidth))}px`;
         }
         _uiBindInspectorResizer();
+    } else if (document.body) {
+        document.body.classList.remove('pane-focus-outside');
     }
 
     state.prefs.showInspector = open;

@@ -1035,7 +1035,7 @@ pub(crate) fn transfer_items_core(
 
             if result.status == "ok" && result.transferred > 0 {
                 let reason = if is_cut { "itemsMoved" } else { "itemsCopied" };
-                state.bump_and_notify(&dest_key, source_pane_id.as_deref(), reason);
+                let mut cleanup_res = Ok(());
                 if is_cut {
                     let mut removed_by_parent: BTreeMap<String, Vec<String>> = BTreeMap::new();
                     let mut moved_dir_keys: BTreeSet<String> = BTreeSet::new();
@@ -1074,16 +1074,18 @@ pub(crate) fn transfer_items_core(
                             state.bump_and_notify(&dk, source_pane_id.as_deref(), reason);
                         }
                     }
-                    // Disk sources were already moved by `transfer_to_disk`; clean up archive sources only.
-                    cleanup_cut_sources(
+                    // Disk sources were already moved by `transfer_to_disk`; clean up archive sources first.
+                    cleanup_res = cleanup_cut_sources(
                         state,
                         &origins,
                         &result.transferred_source_indices,
                         &[],
                         true,
                         source_pane_id.as_deref(),
-                    )?;
+                    );
                 }
+                state.bump_and_notify(&dest_key, source_pane_id.as_deref(), reason);
+                cleanup_res?;
             }
             Ok(result)
         }
@@ -1247,12 +1249,7 @@ pub(crate) fn transfer_items_core(
                     } else {
                         "mixEntriesInserted"
                     };
-                    state.bump_and_notify_path(
-                        &clean_dest_root,
-                        source_pane_id.as_deref(),
-                        reason,
-                    );
-                    if is_cut {
+                    let cleanup_res = if is_cut {
                         cleanup_cut_sources(
                             state,
                             &origins,
@@ -1260,8 +1257,16 @@ pub(crate) fn transfer_items_core(
                             &cut_source_dirs,
                             false,
                             source_pane_id.as_deref(),
-                        )?;
-                    }
+                        )
+                    } else {
+                        Ok(())
+                    };
+                    state.bump_and_notify_path(
+                        &clean_dest_root,
+                        source_pane_id.as_deref(),
+                        reason,
+                    );
+                    cleanup_res?;
                 }
             }
 
@@ -1425,8 +1430,7 @@ pub(crate) fn transfer_items_core(
                     } else {
                         "bagEntriesInserted"
                     };
-                    notify_parent_mutated(state, &parent, source_pane_id.as_deref(), reason);
-                    if is_cut {
+                    let cleanup_res = if is_cut {
                         cleanup_cut_sources(
                             state,
                             &origins,
@@ -1434,8 +1438,12 @@ pub(crate) fn transfer_items_core(
                             &cut_source_dirs,
                             false,
                             source_pane_id.as_deref(),
-                        )?;
-                    }
+                        )
+                    } else {
+                        Ok(())
+                    };
+                    notify_parent_mutated(state, &parent, source_pane_id.as_deref(), reason);
+                    cleanup_res?;
                 }
             }
 

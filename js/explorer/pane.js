@@ -3420,27 +3420,87 @@ function _paneScrollKeyIntoView(paneEl, key) {
     }
 }
 
-export function selectEntryInPane(pane, { name = null, id = null } = {}) {
-    if (!pane || !Array.isArray(pane.entries)) return false;
-    let found = null;
+function _paneFindEntryForSelection(entries, byId, byNameLower, isBag, { name = null, id = null } = {}) {
     if (id !== null && id !== undefined) {
         const targetId = Number(id) >>> 0;
-        found = pane.entries.find((e) => e.id !== null && e.id !== undefined && (Number(e.id) >>> 0) === targetId);
+        const hit = byId.get(targetId);
+        if (hit) return hit;
     }
-    if (!found && name) {
-        const lower = String(name).toLowerCase();
-        found = pane.entries.find((e) => String(e.name || '').toLowerCase() === lower);
+    if (name) {
+        const raw = String(name).trim();
+        if (!raw) return null;
+        const lower = raw.toLowerCase();
+        const direct = byNameLower.get(lower);
+        if (direct) return direct;
+        if (isBag) {
+            if (lower.endsWith('.wav')) {
+                const stemHit = byNameLower.get(lower.slice(0, -4));
+                if (stemHit) return stemHit;
+            } else {
+                const wavHit = byNameLower.get(`${lower}.wav`);
+                if (wavHit) return wavHit;
+            }
+        }
+        const hexMatch = /^0x([0-9a-f]{8})$/i.exec(raw);
+        if (hexMatch) {
+            const hexHit = byId.get(parseInt(hexMatch[1], 16) >>> 0);
+            if (hexHit) return hexHit;
+        }
     }
-    if (!found) return false;
+    return null;
+}
 
-    const key = getPaneEntryKey(found);
+export function selectEntriesInPane(pane, { names = null, ids = null } = {}) {
+    if (!pane || !Array.isArray(pane.entries)) return false;
+    const nameList = Array.isArray(names) ? names.filter((n) => n !== null && n !== undefined && String(n).trim() !== '') : [];
+    const idList = Array.isArray(ids) ? ids.filter((id) => id !== null && id !== undefined) : [];
+    if (nameList.length === 0 && idList.length === 0) return false;
+
+    const isBag = isBagLocation(pane.location);
+    const byId = new Map();
+    const byNameLower = new Map();
+    for (let i = 0; i < pane.entries.length; i++) {
+        const ent = pane.entries[i];
+        if (!ent) continue;
+        if (ent.id !== null && ent.id !== undefined) {
+            const idKey = Number(ent.id) >>> 0;
+            if (!byId.has(idKey)) byId.set(idKey, ent);
+        }
+        if (ent.name) {
+            const low = String(ent.name).toLowerCase();
+            if (!byNameLower.has(low)) byNameLower.set(low, ent);
+        }
+    }
+
+    const matchedEntries = [];
+    const seenKeys = new Set();
+    for (let i = 0; i < idList.length; i++) {
+        const found = _paneFindEntryForSelection(pane.entries, byId, byNameLower, isBag, { id: idList[i] });
+        if (found) {
+            const key = getPaneEntryKey(found);
+            if (!seenKeys.has(key)) {
+                seenKeys.add(key);
+                matchedEntries.push(found);
+            }
+        }
+    }
+    for (let i = 0; i < nameList.length; i++) {
+        const found = _paneFindEntryForSelection(pane.entries, byId, byNameLower, isBag, { name: nameList[i] });
+        if (found) {
+            const key = getPaneEntryKey(found);
+            if (!seenKeys.has(key)) {
+                seenKeys.add(key);
+                matchedEntries.push(found);
+            }
+        }
+    }
+    if (matchedEntries.length === 0) return false;
+
     pane.selectedKeys.clear();
-    pane.selectedKeys.add(key);
-    pane.focusedKey = key;
-    pane.lastClickedKey = key;
+    seenKeys.forEach((key) => pane.selectedKeys.add(key));
 
     const paneEl = getPaneDomElement(pane.id);
-    if (pane.filter && pane.filter.trim() && !_paneMatchesFilter(found, pane.filter)) {
+    if (pane.filter && pane.filter.trim() && matchedEntries.some((ent) => !_paneMatchesFilter(ent, pane.filter))) {
         pane.filter = '';
         if (paneEl) {
             const filterInput = paneEl.querySelector('.pane-filter-input');
@@ -3450,14 +3510,40 @@ export function selectEntryInPane(pane, { name = null, id = null } = {}) {
             _paneRenderTableArea(pane, paneEl, getActiveTab());
         }
     }
+
+    const visibleEntries = _paneGetSortedFilteredEntries(pane);
+    let primaryKey = null;
+    for (let i = 0; i < visibleEntries.length; i++) {
+        const k = getPaneEntryKey(visibleEntries[i]);
+        if (seenKeys.has(k)) {
+            primaryKey = k;
+            break;
+        }
+    }
+    if (!primaryKey) {
+        primaryKey = getPaneEntryKey(matchedEntries[0]);
+    }
+    pane.focusedKey = primaryKey;
+    pane.lastClickedKey = primaryKey;
+
     if (paneEl) {
         _paneSyncRowSelectionClasses(pane, paneEl);
-        requestAnimationFrame(() => _paneScrollKeyIntoView(paneEl, key));
+        requestAnimationFrame(() => _paneScrollKeyIntoView(paneEl, primaryKey));
     }
     updateStatusBar();
     updateToolbarState();
-    renderInspectorSlot(pane);
+    const curTab = getActiveTab();
+    if (curTab && curTab.kind === 'explorer' && getActivePane(curTab) === pane) {
+        renderInspectorSlot(pane);
+    }
     return true;
+}
+
+export function selectEntryInPane(pane, { name = null, id = null } = {}) {
+    return selectEntriesInPane(pane, {
+        names: name ? [name] : null,
+        ids: (id !== null && id !== undefined) ? [id] : null
+    });
 }
 
 export async function loadPaneLocation(pane, location, options = {}) {
@@ -3466,6 +3552,8 @@ export async function loadPaneLocation(pane, location, options = {}) {
         pushHistory = true,
         selectName = null,
         selectId = null,
+        selectNames = null,
+        selectIds = null,
         verifyChecksum = false,
         preserveFilter = false,
         preserveSelection = false,
@@ -3565,7 +3653,12 @@ export async function loadPaneLocation(pane, location, options = {}) {
             renderPane(pane, paneEl, curTab);
         }
 
-        if (selectName || (selectId !== null && selectId !== undefined)) {
+        if (
+            (Array.isArray(selectNames) && selectNames.length > 0) ||
+            (Array.isArray(selectIds) && selectIds.length > 0)
+        ) {
+            selectEntriesInPane(pane, { names: selectNames, ids: selectIds });
+        } else if (selectName || (selectId !== null && selectId !== undefined)) {
             selectEntryInPane(pane, { name: selectName, id: selectId });
         }
 
@@ -3596,13 +3689,21 @@ export async function loadPaneLocation(pane, location, options = {}) {
 
 export async function reloadPane(pane, options = {}) {
     if (!pane || !pane.location) return false;
+    const hasExplicitSelect = Boolean(
+        options.selectName ||
+        options.selectId !== undefined ||
+        (Array.isArray(options.selectNames) && options.selectNames.length > 0) ||
+        (Array.isArray(options.selectIds) && options.selectIds.length > 0)
+    );
     return loadPaneLocation(pane, pane.location, {
         pushHistory: false,
         preserveFilter: true,
-        preserveSelection: !options.selectName && options.selectId === undefined,
-        preserveScroll: !options.selectName && options.selectId === undefined,
+        preserveSelection: !hasExplicitSelect,
+        preserveScroll: !hasExplicitSelect,
         selectName: options.selectName || null,
         selectId: options.selectId,
+        selectNames: Array.isArray(options.selectNames) ? options.selectNames : null,
+        selectIds: Array.isArray(options.selectIds) ? options.selectIds : null,
         verifyChecksum: !!options.verifyChecksum,
         skipPersist: true
     });
@@ -3822,7 +3923,7 @@ export function applyRemovedItemsToMatchingPanes(payload) {
         ? new Set(payload.removedIds.map((id) => Number(id) >>> 0))
         : new Set();
     const rawNames = Array.isArray(payload.removedNames) ? payload.removedNames : [];
-    const caseInsensitive = kind === 'bag' || normRoot.includes(':\\') || normRoot.startsWith('\\\\');
+    const caseInsensitive = kind === 'bag' || normRoot.includes(':/') || normRoot.startsWith('//');
     const removedNamesExact = new Set(rawNames.map((n) => String(n || '')));
     const removedNamesLower = new Set(rawNames.map((n) => String(n || '').toLowerCase()));
     if (removedIds.size === 0 && rawNames.length === 0) return false;
@@ -3870,6 +3971,8 @@ export function applyRemovedItemsToMatchingPanes(payload) {
         anyChanged = true;
 
         if (removedKeys.size > 0) {
+            // Supersede any in-flight silent refresh started before these items were removed.
+            _paneSilentRefreshTokens.set(p.id, (_paneSilentRefreshTokens.get(p.id) || 0) + 1);
             p.entries = nextEntries;
             if (p.mixMeta && Number.isFinite(Number(p.mixMeta.fileCount))) {
                 p.mixMeta.fileCount = Math.max(0, Number(p.mixMeta.fileCount) - removedKeys.size);
@@ -3890,6 +3993,7 @@ export function applyRemovedItemsToMatchingPanes(payload) {
         if (paneEl) {
             _paneSyncStaleBanner(p, paneEl);
             if (removedKeys.size > 0) {
+                const expectedVisible = _paneGetSortedFilteredEntries(p);
                 const tbody = paneEl.querySelector('.file-table tbody');
                 const wrap = paneEl.querySelector('.file-table-wrap');
                 if (tbody) {
@@ -3905,21 +4009,29 @@ export function applyRemovedItemsToMatchingPanes(payload) {
                             remainingVisible += 1;
                         }
                     }
-                    _paneUpdateFilterCount(p, paneEl, remainingVisible, p.entries.length);
-                    _paneSyncHeaderCheckbox(p, paneEl);
-                    if (wrap && remainingVisible === 0 && !wrap.querySelector('.pane-empty-state')) {
-                        const hasFilter = !!(p.filter && p.filter.trim());
-                        const inMix = isMixLocation(p.location);
-                        const inBag = isBagLocation(p.location);
-                        const emptyEl = document.createElement('div');
-                        emptyEl.className = 'pane-empty-state';
-                        emptyEl.innerHTML = `
-                            <div class="pane-empty-icon">${hasFilter ? ICONS.filter : (inBag ? ICONS.bag : (inMix ? ICONS.mix : ICONS.folder))}</div>
-                            <div class="pane-empty-title">${escapeHtml(hasFilter ? t('pane_empty_filter_title') : (inBag ? t('bag_empty_title') : (inMix ? t('pane_empty_mix_title') : t('pane_empty_dir_title'))))}</div>
-                            <div class="pane-empty-sub">${escapeHtml(hasFilter ? t('pane_empty_filter_sub') : (inBag ? t('bag_empty_sub') : t('pane_empty_sub')))}</div>
-                        `;
-                        wrap.appendChild(emptyEl);
+                    if (remainingVisible !== expectedVisible.length) {
+                        const prevScroll = wrap ? wrap.scrollTop : p.scrollTop;
+                        _paneRenderTableRows(p, paneEl, activeTab);
+                        if (wrap) wrap.scrollTop = prevScroll;
+                    } else {
+                        _paneUpdateFilterCount(p, paneEl, expectedVisible.length, p.entries.length);
+                        _paneSyncHeaderCheckbox(p, paneEl);
+                        if (wrap && expectedVisible.length === 0 && !wrap.querySelector('.pane-empty-state')) {
+                            const hasFilter = !!(p.filter && p.filter.trim());
+                            const inMix = isMixLocation(p.location);
+                            const inBag = isBagLocation(p.location);
+                            const emptyEl = document.createElement('div');
+                            emptyEl.className = 'pane-empty-state';
+                            emptyEl.innerHTML = `
+                                <div class="pane-empty-icon">${hasFilter ? ICONS.filter : (inBag ? ICONS.bag : (inMix ? ICONS.mix : ICONS.folder))}</div>
+                                <div class="pane-empty-title">${escapeHtml(hasFilter ? t('pane_empty_filter_title') : (inBag ? t('bag_empty_title') : (inMix ? t('pane_empty_mix_title') : t('pane_empty_dir_title'))))}</div>
+                                <div class="pane-empty-sub">${escapeHtml(hasFilter ? t('pane_empty_filter_sub') : (inBag ? t('bag_empty_sub') : t('pane_empty_sub')))}</div>
+                            `;
+                            wrap.appendChild(emptyEl);
+                        }
                     }
+                } else {
+                    _paneUpdateFilterCount(p, paneEl, expectedVisible.length, p.entries.length);
                 }
             }
         }
@@ -3957,8 +4069,6 @@ async function _paneSilentRefresh(pane) {
     if ((_paneLoadTokens.get(pane.id) || 0) !== loadTokenAtStart) return false;
     if (!pane.location || !locationsEqual(pane.location, reqLoc)) return false;
 
-    const prevVisible = _paneGetSortedFilteredEntries(pane);
-    const prevVisibleKeys = prevVisible.map(getPaneEntryKey);
     const prevByKey = new Map();
     if (Array.isArray(pane.entries)) {
         for (let i = 0; i < pane.entries.length; i++) {
@@ -4001,41 +4111,48 @@ async function _paneSilentRefresh(pane) {
     if (paneEl) {
         _paneSyncStaleBanner(pane, paneEl);
         const nextVisible = _paneGetSortedFilteredEntries(pane);
-        const sameOrder = nextVisible.length === prevVisibleKeys.length &&
-            nextVisible.every((e, idx) => getPaneEntryKey(e) === prevVisibleKeys[idx]);
-
-        if (sameOrder) {
-            // Fast path: patch only changed size/modified/offset cells in-place with zero flicker.
-            const tbody = paneEl.querySelector('.file-table tbody');
-            if (tbody) {
-                const rows = tbody.querySelectorAll('tr[data-entry-key]');
-                if (rows.length === nextVisible.length) {
-                    for (let i = 0; i < nextVisible.length; i++) {
-                        const ent = nextVisible[i];
-                        const rowEl = rows[i];
-                        const sizeCell = rowEl.querySelector('.col-size');
-                        if (sizeCell) {
-                            const nextSize = ent.isDir ? '—' : formatBytes(ent.size);
-                            if (sizeCell.textContent !== nextSize) sizeCell.textContent = nextSize;
-                        }
-                        const modCell = rowEl.querySelector('.col-modified');
-                        if (modCell) {
-                            const nextMod = formatDate(ent.modifiedMs);
-                            if (modCell.textContent !== nextMod) modCell.textContent = nextMod;
-                        }
-                        const offCell = rowEl.querySelector('.col-offset');
-                        if (offCell) {
-                            const nextOff = (ent.offset !== null && ent.offset !== undefined)
-                                ? `0x${Number(ent.offset).toString(16).toUpperCase().padStart(8, '0')}`
-                                : '';
-                            if (offCell.textContent !== nextOff) offCell.textContent = nextOff;
-                        }
-                    }
+        const tbody = paneEl.querySelector('.file-table tbody');
+        const wrap = paneEl.querySelector('.file-table-wrap');
+        const domRows = tbody ? tbody.querySelectorAll('tr[data-entry-key]') : null;
+        const hasEmptyEl = Boolean(wrap && wrap.querySelector('.pane-empty-state'));
+        const emptyStateMatches = (nextVisible.length === 0) === hasEmptyEl;
+        let sameDomOrder = Boolean(domRows && domRows.length === nextVisible.length && emptyStateMatches);
+        if (sameDomOrder) {
+            for (let i = 0; i < nextVisible.length; i++) {
+                if (domRows[i].getAttribute('data-entry-key') !== getPaneEntryKey(nextVisible[i])) {
+                    sameDomOrder = false;
+                    break;
                 }
             }
+        }
+
+        if (sameDomOrder) {
+            // Fast path: patch only changed size/modified/offset cells in-place with zero flicker.
+            for (let i = 0; i < nextVisible.length; i++) {
+                const ent = nextVisible[i];
+                const rowEl = domRows[i];
+                const sizeCell = rowEl.querySelector('.col-size');
+                if (sizeCell) {
+                    const nextSize = ent.isDir ? '—' : formatBytes(ent.size);
+                    if (sizeCell.textContent !== nextSize) sizeCell.textContent = nextSize;
+                }
+                const modCell = rowEl.querySelector('.col-modified');
+                if (modCell) {
+                    const nextMod = formatDate(ent.modifiedMs);
+                    if (modCell.textContent !== nextMod) modCell.textContent = nextMod;
+                }
+                const offCell = rowEl.querySelector('.col-offset');
+                if (offCell) {
+                    const nextOff = (ent.offset !== null && ent.offset !== undefined)
+                        ? `0x${Number(ent.offset).toString(16).toUpperCase().padStart(8, '0')}`
+                        : '';
+                    if (offCell.textContent !== nextOff) offCell.textContent = nextOff;
+                }
+            }
+            _paneUpdateFilterCount(pane, paneEl, nextVisible.length, pane.entries.length);
+            _paneSyncHeaderCheckbox(pane, paneEl);
         } else {
             const activeTab = getActiveTab();
-            const wrap = paneEl.querySelector('.file-table-wrap');
             const prevScroll = wrap ? wrap.scrollTop : pane.scrollTop;
             _paneRenderTableRows(pane, paneEl, activeTab);
             if (wrap) wrap.scrollTop = prevScroll;

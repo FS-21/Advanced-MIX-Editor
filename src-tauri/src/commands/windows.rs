@@ -14,7 +14,7 @@ use crate::error::{AmeError, AmeResult};
 use crate::mix::Location;
 use crate::state::{is_pip_window_label, AppState, PipLiveGeometry, PipWindowRecord, WindowSummary};
 
-const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.15";
+const DEFAULT_WINDOW_TITLE: &str = "Advanced MIX Editor v1.2.16";
 const DEFAULT_WINDOW_WIDTH_LOGICAL: f64 = 1180.0;
 const DEFAULT_WINDOW_HEIGHT_LOGICAL: f64 = 740.0;
 const MIN_WINDOW_WIDTH_LOGICAL: f64 = 700.0;

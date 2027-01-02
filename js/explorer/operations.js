@@ -710,11 +710,10 @@ export async function executeTransfer(items, destination, options = {}) {
         }
 
         const reloadedPanes = new Set();
+        const selectNames = createdNames.length > 0 ? createdNames : null;
         if (targetPane && locationsEqual(targetPane.location, destination)) {
             reloadedPanes.add(targetPane);
-            await reloadPane(targetPane, {
-                selectName: createdNames.length > 0 ? createdNames[0] : null
-            });
+            await reloadPane(targetPane, { selectNames });
         } else if (targetPane) {
             reloadedPanes.add(targetPane);
             await reloadPane(targetPane);
@@ -734,7 +733,7 @@ export async function executeTransfer(items, destination, options = {}) {
                 const matchesDest = locationsEqual(p.location, destination);
                 if (matchesDest) {
                     reloadedPanes.add(p);
-                    await reloadPane(p);
+                    await reloadPane(p, { selectNames });
                 }
             }
         }
@@ -1137,8 +1136,9 @@ export async function duplicateSelected(pane) {
 
         if (res && res.status === 'ok') {
             const created = Array.isArray(res.createdNames) ? res.createdNames : [];
+            const fallbackNames = dupItems.map((d) => d && d.newName).filter(Boolean);
             await reloadPane(pane, {
-                selectName: created[0] || (dupItems[0] ? dupItems[0].newName : null)
+                selectNames: created.length > 0 ? created : (fallbackNames.length > 0 ? fallbackNames : null)
             });
             showNotification(
                 dupItems.length === 1 ? t('op_dup_mix_one') : t('op_dup_mix_many', { count: dupItems.length }),
